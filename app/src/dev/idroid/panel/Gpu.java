@@ -110,6 +110,7 @@ final class Gpu {
     static final String ACE_DIRECT = "ace-direct-display";
     static final String ACE_PHASE = "ace-adaptive-phase";
     static final String ACE_HOME = "ace-home-cores";
+    static final String ACE_TRACE = "ace-touch-trace";
 
     static void setAceOption(Context c, String key, boolean enabled) {
         c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(key, enabled).apply();

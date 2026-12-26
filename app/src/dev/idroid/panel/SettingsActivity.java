@@ -1730,6 +1730,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(rate, getString(R.string.ace_home_title), getString(R.string.ace_home_detail),
                     Gpu.aceOption(this, Gpu.ACE_HOME, false),
                     (button, checked) -> Gpu.setAceOption(this, Gpu.ACE_HOME, checked));
+            ui.switchRow(rate, getString(R.string.ace_trace_title), getString(R.string.ace_trace_detail),
+                    Gpu.aceOption(this, Gpu.ACE_TRACE, true),
+                    (button, checked) -> Gpu.setAceOption(this, Gpu.ACE_TRACE, checked));
         }
         ui.footer(rate, Device.current(this).words(getString(R.string.display_next_boot)));
         if (Gpu.cpuChosen(this)) {

@@ -308,6 +308,12 @@ link = "display"
 dir = "in"
 what = "when a frame was on the glass"
 
+[[magic]]
+tag = "IDXT"
+link = "display"
+dir = "in"
+what = "optional sampled touch/frame trace correlation"
+
 # GPU link operations (kernel/gpu_link.h, enum Op).
 [gpu_op]
 kHello = 1

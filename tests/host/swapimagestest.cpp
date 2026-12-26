@@ -59,6 +59,22 @@ void gave_up(SwapImages& images, uint32_t swap, int64_t at) { posted(images, swa
 }  // namespace
 
 int main() {
+  // Only an unambiguous image exposes its originating swap timestamps.
+  {
+    SwapImages images;
+    SwapImages::Trace trace;
+    uint64_t not_before;
+    bool sure;
+    posted(images, 1, 0);
+    drawn(images, 1, 100);
+    check(images.image(kStart + 200 * kUs, kStart + 300 * kUs, &not_before, &sure, &trace) == 1 &&
+          sure && trace.posted == kStart && trace.drawn == kStart + 100 * kUs, "confirmed swap trace");
+    posted(images, 2, 1000);
+    posted(images, 3, 2000);
+    images.image(kStart + 3000 * kUs, kStart + 3100 * kUs, &not_before, &sure, &trace);
+    check(!sure && !trace.posted && !trace.drawn, "ambiguous swap cannot contribute trace");
+  }
+
   // Presents in turn, each drawn before the next is posted: an image is its present's.
   {
     SwapImages images;

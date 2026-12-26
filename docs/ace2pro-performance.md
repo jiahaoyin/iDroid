@@ -57,59 +57,91 @@ The OEM kernel and device tree describe the Android host; they cannot
 serve as a guest GPU driver, and their public branch is not necessarily
 ABI-matched to the installed ColorOS kernel.
 
-## Verify on the device before enabling further experiments
+## OEM Android 16 kernel and device-tree analysis
 
-Use the same brightness, resolution, Android power mode and ambient
-conditions; unplug power; start each comparison with similar thermal state.
-Do not disable Android thermal controls.
+The reference is OnePlusOSS's `oneplus/sm8550_b_16.0.0_ace_2_pro` branch,
+not an assumption that every SM8550 board has identical speed bins or that the
+installed ColorOS kernel has the same ABI. The reviewed locations:
 
-1. Baseline and new profile: use fixed 60, with the same workload (Home
-   Screen swipes, app opening/closing, scrolling in Safari/Photos). Record
-   at least three repeated runs and one sustained 15-minute run.
-2. Enable the existing performance overlay. Compare delivery FPS,
-   requested Hz and physical mode. Export logs through Settings after
-   each run. Inspect `AcePerformance`, `frame hint:`, `the display: live
-   refresh`, and display frame delivery summaries. The host's "live
-   refresh" now means its effective presentation pacing period where
-   the explicit profile applies, not an independent physical panel measurement.
-3. Fixed 60 target: during sustained animation, aim for approximately 60
-   delivered FPS with consistent ~16.67 ms frame spacing; evaluate frame
-   deadline misses, P95/P99 and touch latency separately. For adaptive
-   testing, repeat with eligible apps and cool conditions, then verify
-   fallback in the Home Screen and on battery saver. 120 Hz requires
-   ~8.33 ms frame spacing. Do not count idle frames against animation FPS.
-4. Compare power/energy over matched workloads (external USB power meter
-   or device battery charge/current telemetry, accounting for charging),
-   thermal state and CPU frequencies. A single charging-state snapshot
-   cannot establish battery consumption.
+| Component | Source and relevant mechanism | AcePanel decision |
+| --- | --- | --- |
+| KGSL DVFS | [kgsl_pwrctrl.c](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/opensource/graphics-kernel/kgsl_pwrctrl.c), power-level adjustment, thermal/min/max constraints, bus vote before GPU clock transition | Read permitted clock and power-level nodes on export; don't override governor or force clocks. |
+| Bandwidth | [kgsl_bus.c](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/opensource/graphics-kernel/kgsl_bus.c), average/instantaneous bandwidth (AB/IB) votes; default AB 25% of IB when applicable, DDR-type-specific tables and ICC paths | Keep zero-copy AHardwareBuffer, release fences and compression; reduce redundant frames instead of boosting DDR. |
+| GPU/DDR coupling | [kgsl_pwrscale.c](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/opensource/graphics-kernel/kgsl_pwrscale.c), busy/total and RAM wait counters, GPU bus modulation and devfreq cooling; [adreno.c](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/opensource/graphics-kernel/adreno.c), device-tree power levels and interconnect votes | Treat GPU utilization/thermal/clock and memory votes together. A busmon current-frequency callback can return zero; do not report it as measured memory throughput. |
+| Kalama GPU tree | [kalama-gpu.dtsi](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/proprietary/graphics-devicetree/gpu/kalama-gpu.dtsi), gen7-2, UBWC mode 4, GFX3D to EBI1, DDR vote table; [power levels](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/proprietary/graphics-devicetree/gpu/kalama-gpu-pwrlevels.dtsi) and [v2](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/vendor/qcom/proprietary/graphics-devicetree/gpu/kalama-v2-gpu-pwrlevels.dtsi) | Preserve supported UBWC/driver choice; the tables encode vote indices and variant frequencies, not a verified installed board's clocks or physical DDR throughput. |
+| SoC interconnect/DCVS | [kalama.c](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/drivers/interconnect/qcom/kalama.c), [dcvs.c](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/drivers/soc/qcom/dcvs/dcvs.c), GFX/LLCC/EBI path and maximum aggregate path votes | Export only permitted `/sys/devices/system/cpu/bus_dcvs/{DDR,LLCC,L3,DDRQOS}/{cur_freq,hw_min_freq,hw_max_freq}` values, marked raw driver units/votes, not throughput. |
+| Common devfreq | [devfreq.c](https://github.com/OnePlusOSS/android_kernel_common_oneplus_sm8550/blob/oneplus/sm8550_b_16.0.0_ace_2_pro/drivers/devfreq/devfreq.c), governor frequency selection and QoS limits | Use framework hints and policy caps; respect platform QoS and thermal constraints. |
 
-Optional **one-variable-at-a-time** A/B experiments (not default):
+The supplied baseline export showed severe thermal status at capture, the
+bundled Turnip path, 60-to-120 host refresh transitions, broad ADPF thread
+coverage (31 host / 56 total in the logged sample), and one active frame-delivery
+window of 39 frames over 1.05 s. These are observations, not a controlled FPS or
+power benchmark. KGSL counters were inaccessible in that export. No log archive,
+device identifier or credentials are checked into this repository.
 
-- `gpu-host.args` one argument per line: `--full-frame-hints` restores
-  upstream hint aggressiveness. Remove it to return to balanced hints.
-- The already-supported `--env` / `IDROID_DISPLAY_DIRECT=1` removes the
-  relay hop. It is not default because a live parent with direct setup
-  failures retries that transport rather than immediately falling back.
-  Check for the direct app link in the GPU log; remove both lines if
-  boot/presentation regresses. See [GPU documentation](../gpu/README.md).
-- `ikernel.args`: `--adaptive-phase` is an existing Android deadline
-  feedback experiment; compare frame phase/latency and visual artifacts,
-  then remove the flag if worse. Do not change Vulkan compression or
-  driver simultaneously. See [development documentation](development.md).
-- If unused, separately measure optional background features (for example
-  wireless CarPlay) using their existing documented switches. Avoid
-  disabling unrelated functionality by default.
+## Touch/frame trace and validation
 
-No user log archives or device data are included in this branch.
+Settings → Graphics → Ace input-to-present diagnostics enables sampled
+tracing (at most four touch probes per second; reopen the guest after changing).
+The monotonic event timestamp is shared by the panel writer, ikernel HID
+admission and Android presentation. The GPU host records a bounded history of
+confirmed swap-to-buffer associations. The display sends an optional `IDXT`
+correlation record only for a sampled matching frame. No coordinates, extra
+GPU flush, periodic sysfs poll or new display waiter are introduced.
 
-## Tests
+`ACE_TRACE send` → `receive` → `hid` → `gpu` → `present` records
+allow a timeline from Android input event through queue/socket, iOS HID
+admission, next eligible swap post, buffer timestamp, host send, Android
+submission, readiness, latch and present fence. Unknown or ambiguous swaps,
+rejected HID events, mismatched clocks/sequences and missing fences are counted,
+not imputed as zero latency. The readiness timestamp may reflect submission
+rather than an actual later fence signal; it is not GPU execution time.
+The result remains a subsequent-frame **proxy**, not proof of a UI response to
+that touch or the moment photons reached the user.
 
-`tests/android/AcePerformancePolicyTest.java` covers device scope,
-thermal hysteresis, saver/guest ceilings and stale foreground results.
-`tests/host/framehinttest.cpp` covers capped ADPF sessions, target updates,
-critical thread priorities and existing fallbacks. `displayrefreshtest.cpp`
-covers the explicit policy period and existing display-release pacing.
-An actual Android/guest build and physical measurements are still required.
+Export logs via Settings, then run:
+
+```sh
+python3 scripts/ace-trace-report.py idroid-logs-*.zip
+```
+
+The report gives complete and missing sample counts, coverage, P50/P95/P99 for
+valid intervals, actual logged direct/relay path, and `ACE_PHASE` feedback
+windows with valid/total samples, measured latch lead and learned phase. For
+true causal end-to-end timing, use a controlled visible response driven by a
+physical touch, measured using a high-speed camera or photodiode. A lack of
+trace coverage is a failed measurement, not evidence of low latency.
+
+## Verify on the device
+
+Use the same guest image, brightness, resolution, Android power mode and
+ambient conditions; unplug power; start each comparison at a similar thermal
+state. Keep system thermal management active.
+
+1. Compare stock/baseline and Ace fixed 60 with identical home swipes,
+   app launches and Safari/Photos scrolling. Run three repeats and a
+   sustained 15-minute session; distinguish active animation from idle.
+2. Test direct on vs off (restart): confirm actual direct connection or
+   authenticated relay fallback from GPU logs. Test phase on vs off separately:
+   verify usable feedback/learned lead, frame pacing, P95/P99 and artifacts.
+3. In fixed 60, aim for stable ~16.67 ms frame delivery; adaptive 120
+   requires ~8.33 ms during eligible app animation. Verify Home Screen returns
+   to 60 and saver/thermal cap wins. Physical rate, frame delivery rate and
+   guest animation rate are separate metrics.
+4. Compare sustained energy and temperatures with tracing **off** (or equal
+   tracing conditions for both runs), using an external power meter or matched
+   battery telemetry with charging accounted for. A single export is not a
+   power measurement.
+5. Only after the above, A/B optional home-core affinity or
+   `--full-frame-hints`. Keep Turnip, compression and all unrelated settings
+   unchanged across the comparison.
+
+Direct display and adaptive phase are enabled by default for the specifically
+matched device, each independently reversible in Settings. Home-core affinity
+remains disabled by default. Host, parser and JVM policy tests run before the
+expensive APK build using `bash scripts/test-ace-performance.sh`.
+The real direct path, phase behavior, sustained 60/120 and power changes
+remain to be confirmed on the user's phone.
 
 ---
 
@@ -121,7 +153,7 @@ are not a guarantee of frame pacing. This is an application-side profile;
 it does not flash partitions, install host kernel modules, change CPU/GPU
 governors, bypass SELinux, or disable thermal limits.
 
-## Rendering, input and power
+## Rendering, input and power summary
 - Default desktop target is 60 Hz (16.67 ms budget); the reviewed app allowlist
   can request up to 120 Hz (8.33 ms), subject to host display, thermal state and
   guest support. Use the refresh and graphics options to compare configurations.

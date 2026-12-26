@@ -454,4 +454,6 @@
     <string name="ace_phase_detail">实验性帧截止时间反馈，改善触控与画面同步。重启客体生效。</string>
     <string name="ace_home_title">桌面短时大核调度</string>
     <string name="ace_home_detail">实验性短时使用现有快核，可能增加发热。默认关闭，重启客体生效。</string>
+    <string name="ace_trace_title">触控链路诊断</string>
+    <string name="ace_trace_detail">抽样记录时间，不采集坐标。功耗对照时可关闭；重新进入面板生效。</string>
 </resources>

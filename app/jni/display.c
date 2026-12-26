@@ -599,18 +599,26 @@ static int64_t fence_time(int fd) {
 static pthread_mutex_t g_touch_latency_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct TouchLatency g_touch_latency;
 
-JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_noteInputNative(JNIEnv* env, jclass cls, jlong event_ns) {
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_noteInputNative(JNIEnv* env, jclass cls, jlong event_ns, jlong queued_ns) {
   (void)env;
   (void)cls;
   if (pthread_mutex_trylock(&g_touch_latency_lock) != 0) return;
-  touch_latency_input(&g_touch_latency, event_ns, mono_ns());
+  touch_latency_input(&g_touch_latency, event_ns, queued_ns);
   pthread_mutex_unlock(&g_touch_latency_lock);
 }
 
-static void touch_latency_present(int64_t submitted, int64_t latch, int64_t glass) {
-  if (!submitted || !glass || pthread_mutex_trylock(&g_touch_latency_lock) != 0) return;
+static int64_t touch_latency_present(uint32_t seq, int64_t submitted, int64_t ready, int64_t latch, int64_t glass) {
+  if (!submitted || !glass || pthread_mutex_trylock(&g_touch_latency_lock) != 0) return 0;
   struct TouchLatency* t = &g_touch_latency;
-  if (touch_latency_frame(t, submitted, latch, glass)) {
+  const int64_t event = t->event, queued = t->queued;
+  const unsigned before = t->samples;
+  const int full = touch_latency_frame(t, submitted, latch, glass);
+  const int matched = t->samples > before;
+  if (matched)
+    LOGI("ACE_TRACE present event=%lld queued=%lld seq=%u submit=%lld ready=%lld latch=%lld glass=%lld",
+         (long long)event, (long long)queued, seq, (long long)submitted, (long long)ready,
+         (long long)latch, (long long)glass);
+  if (full) {
     LOGI("Ace touch proxy: n=%u expired=%u event_queue p95=%ums queue_submit p95=%ums submit_glass p95=%ums event_glass p50=%ums p95=%ums p99=%ums",
          t->samples, t->expired, touch_latency_percentile(t->bins[0], t->samples, 95),
          touch_latency_percentile(t->bins[1], t->samples, 95),
@@ -621,6 +629,7 @@ static void touch_latency_present(int64_t submitted, int64_t latch, int64_t glas
     touch_latency_reset_window(t);
   }
   pthread_mutex_unlock(&g_touch_latency_lock);
+  return matched ? event : 0;
 }
 
 static void* glass_main(void* arg) {
@@ -656,7 +665,11 @@ static void* glass_main(void* arg) {
                                    (uint32_t)lead_ns};
     pthread_mutex_lock(&g_client_lock);
     if (frame.generation == g_generation && g_client >= 0) {
-      touch_latency_present(frame.timing.submitted, frame.latch_ns, glass_ns);
+      int64_t event = touch_latency_present(frame.seq, frame.timing.submitted, ready, frame.latch_ns, glass_ns);
+      if (event > 0) {
+        struct DisplayPacket trace = {kDisplayTrace, frame.seq, (uint32_t)event, (uint32_t)(event >> 32), 0};
+        send(g_client, &trace, sizeof trace, MSG_NOSIGNAL | MSG_DONTWAIT);
+      }
       ssize_t sent;
       if (ready && glass_ns > ready && glass_ns - ready <= UINT32_MAX) {
         int64_t due = frame.timing.deadline;

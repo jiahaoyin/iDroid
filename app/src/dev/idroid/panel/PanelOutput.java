@@ -17,6 +17,7 @@ final class PanelOutput {
         private int records;
         private PanelOutbox.Text text = PanelOutbox.Text.NONE;
         private Batch next;
+        long traceEvent, traceQueued; // only for the sampled touch in this batch
 
         void writeTo(OutputStream out) throws IOException {
             out.write(data.array(), 0, data.position());
@@ -107,13 +108,25 @@ final class PanelOutput {
         return packet(magic);
     }
 
+    ByteBuffer tracedTouch(long nanos, long queued, int magic) {
+        // Force a fresh IDTM (even for simultaneous fingers). Keep its sample in
+        // the same batch and do not overwrite an earlier trace under backpressure.
+        if (last != null && last.traceEvent != 0) append();
+        time(nanos, queued);
+        last.traceEvent = nanos;
+        last.traceQueued = queued;
+        return packet(magic);
+    }
+
     ByteBuffer packet(int magic) {
         return reserve(MAX_SAMPLE).putInt(magic);
     }
 
-    private void time(long nanos) {
+    private void time(long nanos) { time(nanos, 0); }
+
+    private void time(long nanos, long queued) {
         // Keep IDTM and its sample in the same socket write even at a batch boundary.
-        reserve(20 + MAX_SAMPLE).putInt(TIME).putLong(nanos).putLong(0);
+        reserve(20 + MAX_SAMPLE).putInt(TIME).putLong(nanos).putLong(queued);
         sampleTime = nanos;
     }
 
@@ -153,6 +166,7 @@ final class PanelOutput {
         if (available == free.length) return;
         batch.data.clear();
         batch.records = 0;
+        batch.traceEvent = batch.traceQueued = 0;
         batch.text = PanelOutbox.Text.NONE;
         free[available++] = batch;
     }

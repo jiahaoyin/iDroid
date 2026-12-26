@@ -33,7 +33,8 @@ final class ThermalSnapshot {
         int at = out.length();
         for (String name : new String[]{"max_gpuclk", "gpu_available_frequencies", "gpubusy",
                 "gpu_busy_percentage", "min_pwrlevel", "max_pwrlevel", "thermal_pwrlevel",
-                "num_pwrlevels", "reset_count", "devfreq/cur_freq", "devfreq/max_freq",
+                "num_pwrlevels", "reset_count", "bus_split", "gpu_clock_stats", "minbw_timer",
+                "idle_timer", "devfreq/cur_freq", "devfreq/max_freq",
                 "devfreq/min_freq", "devfreq/governor"}) {
             String value = read(new File(kgsl, name));
             if (value == null || !value.matches("[a-zA-Z0-9_%+.,: -]+")) continue;
@@ -41,6 +42,18 @@ final class ThermalSnapshot {
             out.append(name).append('=').append(value);
         }
         if (out.length() == at) out.append("unavailable");
+        out.append("\n- QCOM DCVS aggregate frequency votes (raw driver units; not memory throughput): ");
+        int busStart = out.length();
+        File dcvs = new File(sys, "devices/system/cpu/bus_dcvs");
+        for (String domain : new String[]{"DDR", "LLCC", "L3", "DDRQOS"}) {
+            for (String attr : new String[]{"cur_freq", "hw_min_freq", "hw_max_freq"}) {
+                String v = number(new File(dcvs, domain + "/" + attr));
+                if (v == null) continue;
+                if (out.length() != busStart) out.append(", ");
+                out.append(domain).append('/').append(attr).append('=').append(v);
+            }
+        }
+        if (out.length() == busStart) out.append("unavailable");
         out.append("\n- CPU policy maxima (kHz): ");
         samples(out, new File(sys, "devices/system/cpu/cpufreq"), "policy[0-9]+", "scaling_max_freq", 16);
         out.append("\n- Thermal zones at export (raw temp): ");

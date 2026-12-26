@@ -45,8 +45,17 @@ jobs:
           python3 scripts/prepare-ace-signing.py "$RUNNER_TEMP/ace-key-check"
           rm -rf "$RUNNER_TEMP/ace-key-check"
 
+  ace-verification:
+    if: github.repository == 'jiahaoyin/iDroid'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Ace profile, display, input and update tests
+        run: bash scripts/test-ace-performance.sh
+
   ios-kept:
-    needs: signing-preflight
+    needs: [signing-preflight, ace-verification]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

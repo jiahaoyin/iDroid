@@ -2701,6 +2701,8 @@ struct FrameInfo {
   uint64_t lead_ns = 0;  // the one taken off the panel's times
   uint64_t told = 0;     // the last presentation time told: they do not go back
   uint64_t glass_ns = 0;  // when the last swap told of was on the glass, CLOCK_MONOTONIC: a refresh
+  unsigned phase_count = 0, phase_valid = 0;
+  uint64_t phase_report = 0;
 };
 FrameInfo g_frame_info;
 
@@ -2793,8 +2795,18 @@ void frame_info_tell(uint32_t swap, uint64_t glass_ns, uint64_t lead_ns, uint64_
       const int32_t slack = static_cast<int32_t>(budget);
       const bool valid = interval && interval + period / 20 >= period && interval <= period + period / 20;
       f.pace.shown(swap, glass_ns, delivery >> 32, static_cast<uint32_t>(delivery), valid, slack);
-      if (g_adaptive_phase && g_glass_lead_us < 0)
+      if (g_adaptive_phase && g_glass_lead_us < 0) {
         f.phase.observe(glass_ns, period, f.lead_ns, slack, valid);
+        ++f.phase_count;
+        if (valid) ++f.phase_valid;
+        if (!f.phase_report || (glass_ns > f.phase_report && glass_ns - f.phase_report >= 2000000000ULL)) {
+          logf("ACE_PHASE period_ns=%llu valid=%u total=%u measured_ns=%llu learned_ns=%llu",
+               (unsigned long long)period, f.phase_valid, f.phase_count,
+               (unsigned long long)f.lead_ns, (unsigned long long)f.phase.lead(f.lead_ns));
+          f.phase_report = glass_ns;
+          f.phase_count = f.phase_valid = 0;
+        }
+      }
       if (log_on(Log::kFrames))
         logf("frame phase: swap %u slack %d us period %llu us valid %d transit %u us", swap, slack / 1000,
              (unsigned long long)interval / 1000, valid, static_cast<uint32_t>(delivery) / 1000);
@@ -3758,7 +3770,8 @@ bool is_indirect_touchpad(int node) {
 // finger event per contact. For an indirect touchpad (e.g. Apple TV Siri Remote, 0x0D/0x05,
 // DisplayIntegrated=false), omit kOptDisplayIntegrated and kFromEdgeTip so backboardd/UIKit
 // classifies contacts as indirect touches driving native focus parallax and momentum.
-void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, float y, uint64_t time_ns) {
+void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, float y, uint64_t time_ns,
+                     uint64_t trace_received = 0) {
   if (finger >= carplay::kMaxTouchSlots || phase > 3) return;
   const bool car = g_nodes[d.node].car_touch;
   const bool touchpad = !car && is_indirect_touchpad(d.node);
@@ -3847,7 +3860,15 @@ void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, fl
   q[0].h = head;
   q[0].e = hand;
   for (uint32_t k = 0; k < n; ++k) q[k].h.event_count = n;
-  hid_enqueue(d, q, n * static_cast<uint32_t>(sizeof(Element)));
+  const uint32_t bytes = n * static_cast<uint32_t>(sizeof(Element));
+  if (!trace_received) hid_enqueue(d, q, bytes);
+  else {
+    const bool admitted = d.queue && d.notify_port &&
+        data_queue_put(d.queue, kHidQueueSize, d.notify_port, q, bytes);
+    logf("ACE_TRACE hid event=%llu received=%llu enqueued=%llu admitted=%d",
+         (unsigned long long)time_ns, (unsigned long long)trace_received,
+         (unsigned long long)now_ns(), admitted);
+  }
 }
 
 // Apple Pencil stylus digitizer event (transducer_type = 0, orientation_type = 1 Polar).
@@ -5384,7 +5405,7 @@ void input_from_host(const hostlink::Input& in) {
         if (f.down) touch_from_host(*d, in.a, 3, f.x, f.y, in.time_ns);
         f.source = in.source;
       } else if (f.source != in.source) return;
-      touch_from_host(*d, in.a, in.b, in.x, in.y, in.time_ns);
+      touch_from_host(*d, in.a, in.b, in.x, in.y, in.time_ns, in.trace_received_ns);
     } else {
       if (in.kind == hostlink::Input::kTouch) {
         // The registry, not client open order, decides whether direct touches can fall back.

@@ -333,7 +333,8 @@ class DisplayOut {
     AImage_getTimestamp(image, &queued_ns);
     uint64_t not_before_ns = 0;
     bool sure = false;
-    const uint32_t swap = presents_.image(queued_ns, mono_ns(), &not_before_ns, &sure);
+    SwapImages::Trace trace;
+    const uint32_t swap = presents_.image(queued_ns, mono_ns(), &not_before_ns, &sure, &trace);
     // PanVK's acquire fence is not always signalled cleanly across MediaTek SurfaceFlinger;
     // wait here without holding lock_ so release-fence feedback and presents stay unblocked,
     // then publish without a fence only once the fence has signalled. Use a 500 ms monotonic
@@ -446,6 +447,8 @@ class DisplayOut {
     // with the screen's time where the image is its present's for certain, and with none where
     // it is not. Where the app does not say, at once and with no time.
     if (awaited) {
+      if (sure && sent_ns)
+        trace_frames_[seq % kTraceFrames] = {seq, swap, trace.posted, trace.drawn, queued_ns, sent_ns};
       if (const uint32_t unseen = frame_swaps_.sent(seq, swap, sure, sent_ns)) shown_locked({unseen, 0, 0});
     } else if (swap) {
       shown_locked({swap, 0, 0});
@@ -594,6 +597,17 @@ class DisplayOut {
             budget_seq_ = p.a;
             ready_age_ = p.d;
             budget_ = static_cast<uint64_t>(p.c) << 32 | p.b;
+          } else if (p.magic == kDisplayTrace && p.d == 0) {
+            // Fixed-size history, no per-frame logging. Unknown/ambiguous swaps leave a gap.
+            const uint64_t event = static_cast<uint64_t>(p.c) << 32 | p.b;
+            auto& t = trace_frames_[p.a % kTraceFrames];
+            if (event && t.seq == p.a && t.swap && t.sent && event <= t.sent &&
+                t.sent - event <= 200000000ULL) {
+              say_("ACE_TRACE gpu event=%llu seq=%u swap=%u posted=%llu drawn=%llu buffer=%llu sent=%llu",
+                   (unsigned long long)event, t.seq, t.swap, (unsigned long long)t.posted,
+                   (unsigned long long)t.drawn, (unsigned long long)t.buffer, (unsigned long long)t.sent);
+              t = {};
+            }
           } else if (p.magic == kDisplayOnGlass) {
             const uint64_t budget = p.a == budget_seq_ ? budget_ : 0;
             const uint64_t ready_age = p.a == budget_seq_ ? ready_age_ : 0;
@@ -665,6 +679,7 @@ class DisplayOut {
         tells_glass_times_ = false;
         paces_frames_ = false;
         frame_swaps_.clear();  // of this app's frames, which no one tells of now
+        for (auto& t : trace_frames_) t = {};
         sent_.clear();
         drop = take_fallback_buffers_locked(nullptr);
         // Keep unresolved images acquired while this producer still owns the queue.
@@ -721,6 +736,9 @@ class DisplayOut {
   static constexpr size_t kShownKept = 64;
   SwapImages presents_;
   FrameSwaps frame_swaps_;  // the frames the app is to tell of, and their swaps
+  static constexpr size_t kTraceFrames = 32;
+  struct TraceFrame { uint32_t seq, swap; int64_t posted, drawn, buffer; uint64_t sent; };
+  TraceFrame trace_frames_[kTraceFrames] = {};
   std::deque<Shown> shown_;
   std::condition_variable shown_changed_;
   double since_ = 0;

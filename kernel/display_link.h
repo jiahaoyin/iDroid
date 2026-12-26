@@ -49,6 +49,8 @@
 //              effective rate changes so host ADPF targets follow thermal or power caps without
 //              reacting to idle LTPO dips. The host clears it on disconnect, and older hosts ignore
 //              unknown magic.
+//   trace:     'IDXT', sequence, sampled touch event time low/high, 0. Optional diagnostic
+//              only; never used for frame scheduling or resource lifetime. Older hosts ignore it.
 //   timing:    'IDSL', sequence, signed slack, period, ready-to-glass interval (all ns).
 //              Optional before the matching IDPT. Period 0 means no deadline data.
 //   on glass:  'IDPT', sequence, time low, time high, lead. Answers a frame that asked (its
@@ -79,6 +81,7 @@ enum {
   // time from ready to glass in ns. Zero period means no timeline. Zero
   // ready interval means no acquire or submission measurement.
   kDisplaySlack = 0x4c534449,       // 'IDSL'
+  kDisplayTrace = 0x54584449,     // 'IDXT'
   kDisplayOnGlass = 0x54504449,   // 'IDPT'
   kDisplayFrameTime = 0x4d544449,  // 'IDTM'
 };

@@ -74,6 +74,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private volatile int appliedHz;
     private long lastLatencyProbe;
     private final boolean acePerformance;
+    private final boolean aceTrace;
     private final AcePerformancePolicy.ThermalGate aceThermal = new AcePerformancePolicy.ThermalGate();
     private volatile int aceThermalCap = 120;
     private volatile boolean aceAdaptive, aceHigh;
@@ -397,6 +398,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         super(context);
         Device device = Device.current(context);
         acePerformance = Gpu.acePerformance(context);
+        aceTrace = Gpu.aceOption(context, Gpu.ACE_TRACE, true);
         aceAdaptive = acePerformance && Gpu.RefreshMode.current(context) == Gpu.RefreshMode.ADAPTIVE;
         watch = device == Device.WATCH;
         homeView = device == Device.HOMEVIEW;
@@ -2333,12 +2335,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case 3:  slots.fingerX[finger] = v;      slots.fingerY[finger] = 1f - u; break;
             default: slots.fingerX[finger] = u;      slots.fingerY[finger] = v;      break;
         }
-        if (link.touch(nanos, finger, phase, slots.fingerX[finger], slots.fingerY[finger],
-                touchMode != MacTouchMode.TOUCHSCREEN) && acePerformance
+        boolean probe = aceTrace && touchMode == MacTouchMode.TOUCHSCREEN
                 && (phase == PanelLink.DOWN || phase == PanelLink.MOVE)
-                && nanos > 0 && nanos - lastLatencyProbe >= 250_000_000L) {
+                && nanos > 0 && nanos - lastLatencyProbe >= 250_000_000L;
+        long queued = probe ? System.nanoTime() : 0;
+        if (link.touch(nanos, finger, phase, slots.fingerX[finger], slots.fingerY[finger],
+                touchMode != MacTouchMode.TOUCHSCREEN, queued) && probe) {
             lastLatencyProbe = nanos;
-            DisplayLink.noteInput(this, nanos);
+            DisplayLink.noteInput(this, nanos, queued);
         }
     }
 

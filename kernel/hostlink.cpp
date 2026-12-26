@@ -240,6 +240,7 @@ void* touch_main(void* arg) {
     return recv(fd, p, n, 0);
   };
   uint64_t at = 0;  // when the client's touches happened, as it last said
+  uint64_t trace_queued = 0, last_trace = 0;
   float pen_pressure = 0.f, pen_altitude = 0.f, pen_azimuth = 0.f;
   bool skipped = false;  // an unknown record was passed over
   while (const uint8_t* pkt = reader.next(receive)) {
@@ -249,6 +250,9 @@ void* touch_main(void* arg) {
     DeviceInfo device;
     Input in{};
     in.source = fd;
+    // The marker belongs only to the record immediately after its IDTM.
+    const uint64_t trace = trace_queued;
+    trace_queued = 0;
     if (magic == kTouchMagic || magic == kTrackpadMagic) {
       in.kind = magic == kTouchMagic ? Input::kTouch : Input::kTrackpad;
       in.a = w[0];
@@ -256,6 +260,15 @@ void* touch_main(void* arg) {
       memcpy(&in.x, &w[2], 4);
       memcpy(&in.y, &w[3], 4);
       in.time_ns = at;
+      if (!mac && magic == kTouchMagic && trace && at && trace >= at && trace - at <= 500000000ULL) {
+        const uint64_t now = now_us() * 1000ULL;
+        // Ignore malformed/foreign clock values and independently bound diagnostic work.
+        if (now >= trace && now - at <= 500000000ULL && (!last_trace || now - last_trace >= 200000000ULL)) {
+          last_trace = now;
+          in.trace_queued_ns = trace;
+          in.trace_received_ns = now;
+        }
+      }
     } else if (magic == kTimeSampleMagic) {
       pthread_mutex_lock(&g_lock);
       client->sample_clock = true;
@@ -271,6 +284,7 @@ void* touch_main(void* arg) {
       in.time_ns = at;
     } else if (magic == kTimeMagic) {
       memcpy(&at, &w[0], 8);
+      memcpy(&trace_queued, &w[2], 8);
       continue;
     } else if (magic == kSensorMagic) {
       in.kind = Input::kSensor;
@@ -395,6 +409,10 @@ void* touch_main(void* arg) {
       break;
     }
     if (!mac) {
+      if (in.trace_received_ns)
+        logf("ACE_TRACE receive event=%llu queued=%llu received=%llu",
+             (unsigned long long)in.time_ns, (unsigned long long)in.trace_queued_ns,
+             (unsigned long long)in.trace_received_ns);
       emit(in);
       continue;
     }

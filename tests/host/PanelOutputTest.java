@@ -123,10 +123,32 @@ public final class PanelOutputTest {
         check(!current.hasRemaining() && out.size() == 0, "queued input crossed a reconnect");
     }
 
+    private static void traced() throws IOException {
+        PanelOutput out = new PanelOutput();
+        long first = START + 1, second = START + 300000000;
+        out.tracedTouch(first, first + 10, 0x43544449).putInt(1).putInt(2).putFloat(0).putFloat(0);
+        out.tracedTouch(second, second + 12, 0x43544449).putInt(1).putInt(2).putFloat(0).putFloat(0);
+        for (long time : new long[]{first, second}) {
+            PanelOutput.Batch batch = out.removeFirst();
+            long queued = time + (time == first ? 10 : 12);
+            check(batch.traceEvent == time && batch.traceQueued == queued, "trace metadata overwritten");
+            ByteBuffer b = write(batch);
+            check(b.getInt() == 0x4D544449 && b.getLong() == time && b.getLong() == queued, "trace marker");
+            check(b.getInt() == 0x43544449 && b.getInt() == 1 && b.getInt() == 2
+                    && b.getFloat() == 0 && b.getFloat() == 0 && !b.hasRemaining(), "trace touch packet");
+            out.recycle(batch);
+        }
+        mouse(out, second + 1, 0);
+        PanelOutput.Batch batch = out.removeFirst();
+        check(batch.traceEvent == 0 && batch.traceQueued == 0, "stale trace after reuse");
+        timestamp(write(batch), second + 1);
+    }
+
     public static void main(String[] args) throws IOException {
         burst();
         stalledPointer();
         reconnect();
+        traced();
         System.out.println("PanelOutputTest: ok");
     }
 }

@@ -175,6 +175,10 @@ final class PanelLink {
      * 0: now, as the server gets it.
      */
     synchronized boolean touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
+        return touch(nanos, finger, phase, x, y, trackpad, 0);
+    }
+
+    synchronized boolean touch(long nanos, int finger, int phase, float x, float y, boolean trackpad, long traceQueued) {
         if (!inputReady) return false;
         // iOS can miss the first orientation during startup. Without a fresh sample,
         // AssistiveTouch can wait for the phone to turn before opening its menu.
@@ -182,7 +186,13 @@ final class PanelLink {
             firstTouch = false;
             sensors.refreshOrientation();
         }
-        sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
+        ByteBuffer b;
+        if (!trackpad && traceQueued > 0 && nanos > 0 && traceQueued >= nanos
+                && traceQueued - nanos <= 500_000_000L) {
+            if (outgoing.size() == 0) notifyAll();
+            b = outgoing.tracedTouch(nanos, traceQueued, TOUCH);
+        } else b = sample(nanos, trackpad ? TRACKPAD : TOUCH);
+        b.putInt(finger).putInt(phase).putFloat(x).putFloat(y);
         return true;
     }
 
@@ -613,7 +623,10 @@ final class PanelLink {
                     // Don't switch the layout back while the final chord is in flight.
                     if (text != PanelOutbox.Text.NONE) macTextUntil = Long.MAX_VALUE;
                 }
+                long sendStart = batch.traceEvent != 0 ? System.nanoTime() : 0;
                 batch.writeTo(out);  // unbuffered socket; never wait to fill a batch
+                if (sendStart != 0) android.util.Log.i("AceTrace", "ACE_TRACE send event=" + batch.traceEvent
+                        + " queued=" + batch.traceQueued + " start=" + sendStart + " end=" + System.nanoTime());
                 if (input) {
                     previous = text;
                     lastInput = SystemClock.uptimeMillis();

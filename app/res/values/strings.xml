@@ -456,4 +456,6 @@
     <string name="ace_phase_detail">Experimental frame-deadline feedback for smoother touch and presentation. Restart to apply.</string>
     <string name="ace_home_title">Home Screen core boost</string>
     <string name="ace_home_detail">Experimental short boost on existing fast cores; may increase heat. Off by default. Restart to apply.</string>
+    <string name="ace_trace_title">Touch pipeline diagnostics</string>
+    <string name="ace_trace_detail">Sample timing without coordinates. Turn off for power comparisons. Reopen the panel to apply.</string>
 </resources>

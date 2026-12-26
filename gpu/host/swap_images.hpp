@@ -108,7 +108,10 @@ class SwapImages {
   // present's for certain. Where it is, `*not_before_ns` is the time the present gave for its
   // frame (0: none), and the screen's time of the frame is the swap's. Where it is not, the
   // swap is the earliest the image may be of: one to tell of as shown, with no time.
-  uint32_t image(int64_t queued_ns, int64_t now_ns, uint64_t* not_before_ns, bool* sure) {
+  struct Trace { int64_t posted = 0, drawn = 0; };
+  uint32_t image(int64_t queued_ns, int64_t now_ns, uint64_t* not_before_ns, bool* sure,
+                 Trace* trace = nullptr) {
+    if (trace) *trace = {};
     *not_before_ns = 0;
     *sure = false;
     // Whether the image's time is one to go by: of the presents' clock, and not after now.
@@ -136,6 +139,8 @@ class SwapImages {
     if (may == 0) return 0;  // of no present noted
     const uint32_t swap = presents_.front().swap;
     const uint64_t time = presents_.front().not_before_ns;
+    if (trace && may == 1 && timed)
+      *trace = {presents_.front().posted_ns, presents_.front().drawn_ns};
     // The earliest is done with: it made this image, or makes none.
     presents_.pop_front();
     if (may == 1 && timed) {

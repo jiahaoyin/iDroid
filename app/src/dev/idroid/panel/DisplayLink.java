@@ -134,11 +134,11 @@ final class DisplayLink {
         }
     }
 
-    static synchronized void noteInput(PanelView view, long eventNs) {
-        if (LOADED && view == owner) noteInputNative(eventNs);
+    static synchronized void noteInput(PanelView view, long eventNs, long queuedNs) {
+        if (LOADED && view == owner) noteInputNative(eventNs, queuedNs);
     }
 
-    private static native void noteInputNative(long eventNs);
+    private static native void noteInputNative(long eventNs, long queuedNs);
 
     static synchronized void press(PanelView view, int guestHz) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;

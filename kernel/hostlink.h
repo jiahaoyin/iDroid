@@ -42,7 +42,9 @@
 //   a relative trackpad contact: 'IDTP', same fields as 'IDTC', normalized across the trackpad;
 //   when the touch, keyboard, mouse, gamepad and sensor samples that follow happened: u32 'IDTM', u64
 //     nanoseconds of the host's monotonic clock (CLOCK_MONOTONIC, which Android's input
-//     events are stamped with), u64 0. A screen gives a frame's samples all at once:
+//     events are stamped with), u64 0 normally. AcePanel may set that last u64 to the
+//     monotonic host queue-entry timestamp for exactly the immediately following IDTC.
+//     Older readers ignore this optional diagnostic field. A screen gives samples all at once:
 //     without their times iOS sees them bunched, and a finger's speed is taken from the
 //     times. 0, and a client that never says: each happened when it arrived;
 //   request the clock used by IDTM (for clients on another clock): u32 'IDTS', then zeros;
@@ -201,6 +203,8 @@ struct Input {
   float azimuth;   // stylus azimuth angle in radians (0..2*pi, 0 = +X right, pi/2 = +Y down)
   float motion[18];  // device motion [0..9], gamepad/mouse axes, or compass motion [0..17]
   uint64_t time_ns;  // host monotonic clock (0: now)
+  uint64_t trace_queued_ns;  // optional sampled touch: 0 for ordinary inputs
+  uint64_t trace_received_ns;
 };
 using InputSink = void (*)(const Input&);
 

@@ -334,6 +334,8 @@
     <string name="settings_refresh_60_detail">60 Hz: steadier motion and less battery use</string>
     <string name="settings_refresh_30">30 Hz (low-end devices)</string>
     <string name="settings_refresh_30_detail">30 Hz: the least work for a slow processor</string>
+    <string name="settings_refresh_ace_adaptive">Adaptive 60/120 Hz (experimental)</string>
+    <string name="settings_refresh_ace_adaptive_detail">60 Hz normally; up to 120 Hz in Safari and Photos when cool. Requires a guest restart.</string>
     <string name="settings_gpu_driver">GPU Driver</string>
     <string name="settings_gpu_driver_auto">Auto</string>
     <string name="settings_gpu_driver_turnip">Turnip</string>

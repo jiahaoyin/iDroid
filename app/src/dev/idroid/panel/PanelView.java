@@ -37,6 +37,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
+import java.io.File;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.Collections;
@@ -70,6 +71,16 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      * (onPower). Never raised above it (see saverObserver).
      */
     private volatile int requestedHz;
+    private volatile int appliedHz;
+    private final boolean acePerformance;
+    private final AcePerformancePolicy.ThermalGate aceThermal = new AcePerformancePolicy.ThermalGate();
+    private volatile int aceThermalCap = 120;
+    private volatile boolean aceAdaptive, aceHigh;
+    private long aceLastPoll = -AcePerformancePolicy.FOREGROUND_POLL_MS;
+    private long aceHighUntil = -1;
+    private volatile long acePollEpoch;
+    private volatile boolean aceQueryAllowed;
+    private final AtomicBoolean acePollInFlight = new AtomicBoolean();
     private volatile boolean saverOn;  // saver as last applied; any thread
     // Battery saver changes, as Settings.Global's low_power: on, this panel's rate
     // requests cap at 60 Hz; off, they go back to the guest's own rate. The guest's
@@ -84,6 +95,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             boolean saver = saverOnNow();
             if (saver == saverOn) return;
             saverOn = saver;
+            if (saver && acePerformance) {
+                aceQueryAllowed = false;
+                acePollEpoch++;
+                aceHigh = false;
+            }
             applyRate(effectiveHz(saver));
         }
     };
@@ -379,6 +395,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     PanelView(Context context) {
         super(context);
         Device device = Device.current(context);
+        acePerformance = Gpu.acePerformance(context);
+        aceAdaptive = acePerformance && Gpu.RefreshMode.current(context) == Gpu.RefreshMode.ADAPTIVE;
         watch = device == Device.WATCH;
         homeView = device == Device.HOMEVIEW;
         mac = device == Device.MAC;
@@ -469,6 +487,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (!reset && !failed) return;
         layerFramesAtBoot = DisplayLink.frames();
         requestedHz = 0;  // the last boot's rate goes with it: the new guest reports its own
+        appliedHz = 0;
+        aceHigh = false;
+        acePollEpoch++;
         failed = false;
         status = "";
         statusDetail = "";
@@ -1115,7 +1136,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PerformanceSnapshot performanceSnapshot() {
         synchronized (lock) {
-            return new PerformanceSnapshot(linkFrames, connected, panelOn, requestedHz);
+            return new PerformanceSnapshot(linkFrames, connected, panelOn, appliedHz);
         }
     }
 
@@ -1951,6 +1972,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** The rate to ask for now: `requestedHz`, capped at the saver rate (60 Hz) under saver. */
     private int effectiveHz(boolean saver) {
+        if (acePerformance && requestedHz > 0)
+            return AcePerformancePolicy.rate(requestedHz, aceThermalCap, aceAdaptive, aceHigh, saver);
         if (!saver) return requestedHz;
         int hz = Math.round(Gpu.allowedRate(getContext(), true));
         if (hz < 10) hz = 60;
@@ -1971,11 +1994,80 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         applyRate(effectiveHz(saver));
     }
 
+    /** Called on the UI thread by the existing display/thermal lifecycle and one-second poll.
+     * No extra polling thread, no guest query in the background or during thermal throttling.
+     * The guest publishes only an eligibility bit, never the foreground app's identity.
+     */
+    void updateAcePerformance(int thermalStatus, boolean interactive) {
+        if (!acePerformance) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        int old = effectiveHz(saverOn);
+        aceThermalCap = aceThermal.update(thermalStatus, now);
+        aceAdaptive = Gpu.RefreshMode.current(getContext()) == Gpu.RefreshMode.ADAPTIVE;
+        boolean allow = aceAdaptive && interactive && panelOn && requestedHz > 60
+                && aceThermalCap > 60 && !saverOnNow();
+        if (aceQueryAllowed != allow) {
+            aceQueryAllowed = allow;
+            acePollEpoch++;
+            aceHigh = false;
+            aceHighUntil = -1;
+        }
+        if (!allow || now >= aceHighUntil) aceHigh = false;
+        if (allow && now - aceLastPoll >= AcePerformancePolicy.FOREGROUND_POLL_MS
+                && acePollInFlight.compareAndSet(false, true)) {
+            aceLastPoll = now;
+            pollAceForeground(acePollEpoch, Kernel.generation());
+        }
+        if (old != effectiveHz(saverOn)) applyRateNow();
+    }
+
+    /** The occasional FIFO and file operations must not compete with touch dispatch on the UI
+     * thread. A generation/epoch check discards replies from a previous guest or focus interval.
+     */
+    private void pollAceForeground(long epoch, int boot) {
+        Context app = getContext().getApplicationContext();
+        java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
+            long highUntil = -1;
+            try {
+                if (aceQueryAllowed && acePollEpoch == epoch && Kernel.generation() == boot
+                        && HomeReady.isSince(app, 0)) {
+                    File marker = HomeReady.refreshForeground(app);
+                    long stamp = marker.lastModified();
+                    long age = System.currentTimeMillis() - stamp;
+                    long checked = android.os.SystemClock.elapsedRealtime();
+                    if (stamp > 0 && age >= 0 && age <= AcePerformancePolicy.FOREGROUND_MAX_AGE_MS) {
+                        try (java.io.FileInputStream in = new java.io.FileInputStream(marker)) {
+                            if (AcePerformancePolicy.freshHigh(in.read(), age))
+                                highUntil = checked + AcePerformancePolicy.FOREGROUND_MAX_AGE_MS - age;
+                        } catch (java.io.IOException ignored) {}
+                    }
+                    if (!Installer.quickAction(app, (byte)'F')) highUntil = -1;
+                }
+            } finally {
+                final long until = highUntil;
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    acePollInFlight.set(false);
+                    if (!aceQueryAllowed || acePollEpoch != epoch || Kernel.generation() != boot) return;
+                    boolean oldHigh = aceHigh;
+                    aceHighUntil = until;
+                    aceHigh = android.os.SystemClock.elapsedRealtime() < until;
+                    if (aceHigh != oldHigh) applyRateNow();
+                });
+            }
+        });
+    }
+
     /** Asks for `hz`: the layer's rate at once, the window's mode on the main thread. */
     private void applyRate(int hz) {
         if (hz <= 0) return;
-        DisplayLink.frameRate(this, hz);
+        int previous = appliedHz;
+        appliedHz = hz;
+        if (acePerformance && previous != hz)
+            android.util.Log.i("AcePerformance", "request " + hz + " Hz (guest " + requestedHz
+                    + ", thermal cap " + aceThermalCap + ", adaptive " + aceAdaptive + ")");
+        DisplayLink.frameRate(this, hz, acePerformance);
         post(() -> {
+            if (appliedHz != hz) return;  // a newer policy request superseded this one
             Display display = getDisplay();
             if (display == null || !(getContext() instanceof Activity)) return;
             Display.Mode now = display.getMode(), best = null;
@@ -2151,7 +2243,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             if (velocity != null) velocity.recycle();
-            DisplayLink.press(this, !saverOn && hasWindowFocus() ? requestedHz : 0);
+            DisplayLink.press(this, !saverOn && hasWindowFocus() ? appliedHz : 0);
             velocity = VelocityTracker.obtain();
             scroll.down(e.getX(), e.getY(), ViewConfiguration.get(getContext()).getScaledTouchSlop());
         } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -2161,8 +2253,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         velocity.addMovement(e);
         if (action == MotionEvent.ACTION_MOVE) {
             if (scroll.move(e.getX(), e.getY(), e.getEventTime())
-                    && !saverOn && requestedHz >= 90 && hasWindowFocus())
-                DisplayLink.drag(this, requestedHz);
+                    && !saverOn && appliedHz >= 90 && hasWindowFocus())
+                DisplayLink.drag(this, appliedHz);
         } else if (action == MotionEvent.ACTION_UP) {
             ViewConfiguration config = ViewConfiguration.get(getContext());
             velocity.computeCurrentVelocity(1000);
@@ -2296,7 +2388,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (!showsIos()) return false;
         endFling();
         if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31) {
-            DisplayLink.press(this, !saverOn && hasWindowFocus() ? requestedHz : 0);
+            DisplayLink.press(this, !saverOn && hasWindowFocus() ? appliedHz : 0);
         }
         long now = SystemClock.uptimeMillis() * 1000000L;
         reconcileStaleStylus(now, false);
@@ -2306,8 +2398,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     /** Updates the interactive bottom-edge Home swipe as Android reports right-edge progress. */
     void homeMove(float touchX, float progress) {
         if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31
-                && !saverOn && requestedHz >= 90 && hasWindowFocus()) {
-            DisplayLink.drag(this, requestedHz);
+                && !saverOn && appliedHz >= 90 && hasWindowFocus()) {
+            DisplayLink.drag(this, appliedHz);
         }
         slots.homeMove(homeLift(touchX, progress));
     }
@@ -2360,7 +2452,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             return;
         }
         if (!mac && !watch && DisplayLink.LOADED && Build.VERSION.SDK_INT >= 31) {
-            DisplayLink.press(this, !saverOn && hasWindowFocus() ? requestedHz : 0);
+            DisplayLink.press(this, !saverOn && hasWindowFocus() ? appliedHz : 0);
         }
         link.keyPair(PanelLink.PAGE_CONSUMER, PanelLink.USAGE_HOME, true, PanelLink.USAGE_HOME, false);
     }

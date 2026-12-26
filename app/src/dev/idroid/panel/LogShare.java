@@ -49,6 +49,8 @@ final class LogShare {
                     + ThermalSnapshot.describe(new File("/sys"), thermalStatus(c)) + "\n"
                     + "- Saved IPv4 default route: " + NetworkSummary.ipv4(new File(home, "network-v4"))
                     + "\n- GPU driver: " + Gpu.driverSummary(c, home)
+                    + "\n- Refresh policy: " + Gpu.RefreshMode.current(c).name()
+                    + (Gpu.acePerformance(c) ? " (SM8550 Ace 2 Pro)" : "")
                     + ExitReport.archiveDetail(c, guest.system)
                     + "\n\n" + listing(home));
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);

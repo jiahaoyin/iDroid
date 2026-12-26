@@ -144,6 +144,7 @@ static int (*g_hint_report_work)(APerformanceHintSession*, int64_t);
 static APerformanceHintSession* g_hint_session;
 static int64_t g_hint_target_ns = 8333333LL;  // 120 Hz default until iOS reports its rate (g_lock)
 static int64_t g_hint_applied_ns;             // the target the session was told (listener thread)
+static _Atomic float g_policy_rate;           // explicit host pacing ceiling, 0 for other profiles
 static _Atomic float g_display_rate;          // live presented display refresh rate in Hz (0: unset)
 
 static int64_t mono_ns(void) {
@@ -268,7 +269,9 @@ static int frames_flowing_locked(int64_t now_ns) {  // g_client_lock held
 }
 
 static void send_display_refresh_locked(void) {  // g_client_lock held
-  const int64_t period_ns = display_refresh_period_ns(atomic_load_explicit(&g_display_rate, memory_order_relaxed));
+  const int64_t period_ns = display_policy_period_ns(
+      atomic_load_explicit(&g_display_rate, memory_order_relaxed),
+      atomic_load_explicit(&g_policy_rate, memory_order_relaxed));
   if (g_client < 0 || period_ns <= 0 || period_ns == g_display_sent_ns) return;
   struct DisplayPacket p = display_make_refresh_packet(period_ns);
   ssize_t sent;
@@ -1492,11 +1495,12 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setPacing(JNIEnv* env, 
 }
 
 // How many pictures a second the host sends at most.
-JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* env, jclass cls, jfloat hz) {
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* env, jclass cls, jfloat hz, jboolean cap_host) {
   (void)env;
   (void)cls;
   pthread_mutex_lock(&g_lock);
   g_rate = hz;
+  atomic_store_explicit(&g_policy_rate, cap_host ? hz : 0.0f, memory_order_relaxed);
   // Only recorded here: the listener applies a changed target before the next frame it
   // reports (g_hint_applied_ns), so the session's calls stay on that one thread.
   if (hz > 10.0f) g_hint_target_ns = (int64_t)(1000000000.0 / hz);
@@ -1507,6 +1511,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setFrameRate(JNIEnv* en
     ASurfaceTransaction_delete(t);
   }
   pthread_mutex_unlock(&g_lock);
+  send_display_refresh();
 }
 
 // The panel's rectangle on the surface, in its pixels, and whether the panel is on.

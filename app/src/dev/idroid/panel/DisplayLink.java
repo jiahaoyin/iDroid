@@ -18,6 +18,7 @@ final class DisplayLink {
     // The native display presents one panel. A previous Activity can destroy its surface
     // after the replacement has attached (for example after installing an update).
     private static volatile PanelView owner;
+    private static boolean policyRateActive;  // guarded by DisplayLink.class
 
     /** Whether this device has it. */
     static final boolean LOADED = load();
@@ -43,7 +44,12 @@ final class DisplayLink {
      */
     static synchronized void surface(PanelView view, SurfaceView target, Surface surface) {
         if (!LOADED || (surface == null && owner != view)) return;
-        owner = surface == null ? null : view;
+        PanelView next = surface == null ? null : view;
+        if (owner != next && policyRateActive) {
+            setFrameRate(0, false);
+            policyRateActive = false;
+        }
+        owner = next;
         // The canvas buffer can still be cropped to the cover screen after unfolding.
         // Parent the GPU layer to the target view alongside the canvas, not inside that crop.
         SurfaceControl parent = surface != null && target != null && Build.VERSION.SDK_INT >= 34
@@ -121,8 +127,11 @@ final class DisplayLink {
     }
 
     /** How many pictures a second the layer gets at most: what it asks the screen to refresh at. */
-    static synchronized void frameRate(PanelView view, float hz) {
-        if (view == owner) setFrameRate(hz);
+    static synchronized void frameRate(PanelView view, float hz, boolean capHost) {
+        if (view == owner) {
+            policyRateActive = capHost;
+            setFrameRate(hz, capHost);
+        }
     }
 
     static synchronized void press(PanelView view, int guestHz) {
@@ -154,7 +163,7 @@ final class DisplayLink {
 
     private static native void setSurface(Surface surface, SurfaceControl parent, boolean companion);
 
-    private static native void setFrameRate(float hz);
+    private static native void setFrameRate(float hz, boolean capHost);
 
     private static native void setAlpha(float alpha);
 

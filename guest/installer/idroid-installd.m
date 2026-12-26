@@ -834,6 +834,25 @@ static void turnOffGuestBluetooth(void) {
 
 // Only fixed actions and Settings pages are accepted.
 static void runAction(char command) {
+  if (command == 'F') {
+    // A bounded asynchronous query: an unresponsive SpringBoard must not stall quick actions
+    // or build up a queue. Publish an eligibility bit, not a list of foreground apps.
+    static dispatch_semaphore_t queryGate;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queryGate = dispatch_semaphore_create(1); });
+    if (dispatch_semaphore_wait(queryGate, DISPATCH_TIME_NOW) != 0) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @autoreleasepool {
+        NSString *ident = frontmostApplication();
+        BOOL high = [ident isEqualToString:@"com.apple.mobilesafari"]
+                 || [ident isEqualToString:@"com.apple.mobileslideshow"];
+        [(high ? @"1" : @"0") writeToFile:@"/private/var/idroid/refresh-foreground"
+                            atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      }
+      dispatch_semaphore_signal(queryGate);
+    });
+    return;
+  }
   if (command == 'B') { turnOffGuestBluetooth(); return; }
   if (command == 'D') { checkNetwork(); return; }
   if (command == 'R' || command == 'r') {

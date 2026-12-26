@@ -165,6 +165,8 @@ public class MainActivity extends Activity {
     }
 
     private void syncDisplayRefreshRate(android.view.Display d) {
+        if (panel != null) panel.updateAcePerformance(thermalStatus,
+                resumed && !isInPictureInPictureMode() && hasWindowFocus());
         if (d == null) return;
         // Pass both active mode and live render rate so native code can accept skin-temperature or
         // vendor thermal caps while ignoring idle LTPO dips when frames are not flowing.
@@ -1456,6 +1458,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        if (panel != null) panel.updateAcePerformance(thermalStatus, false);
         bluetooth.focus(false);
         returnKey.cancel();
         inputFocus(false);
@@ -1483,6 +1486,8 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (panel != null) panel.updateAcePerformance(thermalStatus,
+                resumed && hasFocus && !isInPictureInPictureMode());
         View decor = getWindow().peekDecorView();
         if (mic != null) mic.focus(resumed && hasFocus && !isInPictureInPictureMode());
         bluetooth.focus(resumed && hasFocus && !isInPictureInPictureMode());

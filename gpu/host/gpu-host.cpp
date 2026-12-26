@@ -239,6 +239,7 @@ bool g_trace_draws = false;  // --trace-draws: --trace, with each render pass's 
 bool g_trace_pipelines = false;  // Correlate device-loss records even when a command buffer never completes.
 bool g_batch = true;  // --no-batch: the bundle's messages one a call, as before SubmitBatch
 bool g_frame_hint = true;  // --no-frame-hint: no performance hint session (frame_hint.hpp)
+bool g_balanced_frame_hints = false;  // selected only by the SM8550 phone profile
 bool g_guest_work_hint = true;  // account for app work before the host's display copy
 
 std::string format_log(const char* fmt, ...) {
@@ -4288,7 +4289,7 @@ class Host {
   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
-  FrameHint frame_hint_{say, g_guest_work_hint};
+  FrameHint frame_hint_{say, g_guest_work_hint, g_balanced_frame_hints};
   enum class CopyState : uint8_t { kPending, kDrawn, kRefused };
   std::atomic<uint64_t> hide_epoch_{0};  // advanced under present_lock_, sampled before waiting
   std::mutex present_lock_;  // all below; held over a present's post, and under no other lock
@@ -4481,6 +4482,10 @@ int main(int argc, char** argv) {
       g_batch = false;
     } else if (!strcmp(argv[arg], "--no-frame-hint")) {
       g_frame_hint = false;
+    } else if (!strcmp(argv[arg], "--balanced-frame-hints")) {
+      g_balanced_frame_hints = true;
+    } else if (!strcmp(argv[arg], "--full-frame-hints")) {
+      g_balanced_frame_hints = false;
     } else if (!strcmp(argv[arg], "--no-guest-work-hint")) {
       g_guest_work_hint = false;
     } else {
@@ -4490,7 +4495,7 @@ int main(int argc, char** argv) {
   if (argc - arg != 1) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
-            "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint]\n"
+            "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint] [--balanced-frame-hints|--full-frame-hints]\n"
             "                [--driver DIR] [--adapt] [--present-wait-ms MS] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
@@ -4572,6 +4577,8 @@ int main(int argc, char** argv) {
         else host.dump();
       }
   }).detach();
+  if (g_balanced_frame_hints && g_frame_hint)
+    say("frame hint: balanced SM8550 profile (host <= 12, guest <= 8, target 7/8 period)");
   say("listening on %s", path);
   // A missing eventfd leaves the original startup and QueueCreate scans in place.
   pollfd wake[] = {{listener, POLLIN, 0}, {host.placement_fd(), POLLIN, 0}};

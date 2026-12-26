@@ -42,6 +42,15 @@ void test_refresh_rate_conversion() {
   check(display_refresh_period_ns(-std::numeric_limits<float>::infinity()) == 0, "-Inf Hz rejected");
 }
 
+void test_explicit_policy_period() {
+  check(display_policy_period_ns(120, 60) == 16666666, "60 Hz policy caps a 120 Hz panel");
+  check(display_policy_period_ns(60, 120) == 16666666, "slower physical refresh wins");
+  check(display_policy_period_ns(120, 30) == 33333333, "critical thermal cap wins");
+  check(display_policy_period_ns(120, 0) == 8333333, "unset policy preserves old behavior");
+  check(display_policy_period_ns(0, 60) == 16666666, "policy works before physical rate arrives");
+  check(display_policy_period_ns(0, 0) == 0, "unknown rates stay unknown");
+}
+
 void test_refresh_rate_selection() {
   const float nan = std::numeric_limits<float>::quiet_NaN();
 
@@ -551,6 +560,7 @@ void test_display_pace() {
 
 int main() {
   test_refresh_rate_conversion();
+  test_explicit_policy_period();
   test_refresh_rate_selection();
   test_display_switch_transitions();
   test_frame_flow_detection();

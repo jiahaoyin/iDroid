@@ -45,7 +45,7 @@
 //              kDisplayTellsGlassTimes, when the app tells when frames are on the glass
 //              ('IDPT'); kDisplayPacesFrames, when it keeps frames to their times ('IDTM').
 //   refresh:   'IDRR', period_ns low, period_ns high. The physical display's live presented refresh
-//              period in nanoseconds, bounded by its active mode. Sent at connection and when the
+//              period in nanoseconds, bounded by its active mode and an explicit host pacing cap. Sent at connection and when the
 //              effective rate changes so host ADPF targets follow thermal or power caps without
 //              reacting to idle LTPO dips. The host clears it on disconnect, and older hosts ignore
 //              unknown magic.
@@ -116,6 +116,14 @@ struct DisplayPacket {
 static inline int64_t display_refresh_period_ns(float hz) {
   if (!(hz >= (float)kDisplayRefreshMinHz && hz <= (float)kDisplayRefreshMaxHz)) return 0;
   return (int64_t)(1000000000.0 / (double)hz);
+}
+
+// A requested 60 Hz policy must pace the producer even when the physical mode stays at 120.
+// A slower physical cap always wins; an unknown or unset rate does not override a valid one.
+static inline int64_t display_policy_period_ns(float physical_hz, float policy_hz) {
+  int64_t physical = display_refresh_period_ns(physical_hz);
+  int64_t policy = display_refresh_period_ns(policy_hz);
+  return physical > policy ? physical : policy;
 }
 
 // True when kDisplayFlowFrames frames arrived at >= 40 fps and the newest is still recent.

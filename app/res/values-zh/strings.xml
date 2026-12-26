@@ -330,6 +330,8 @@
     <string name="settings_refresh_60_detail">60 Hz：画面更平稳，也更省电</string>
     <string name="settings_refresh_30">30 Hz（低配设备）</string>
     <string name="settings_refresh_30_detail">30 Hz：对较慢的处理器负担最小</string>
+    <string name="settings_refresh_ace_adaptive">自适应 60/120 Hz（实验）</string>
+    <string name="settings_refresh_ace_adaptive_detail">常规 60 Hz；温度允许时 Safari 和照片最高 120 Hz。需重启客体。</string>
     <string name="settings_gpu_driver">GPU 驱动</string>
     <string name="settings_gpu_driver_auto">自动</string>
     <string name="settings_gpu_driver_turnip">Turnip</string>

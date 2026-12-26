@@ -96,6 +96,12 @@ final class Gpu {
         }
     }
 
+    static boolean acePerformance(Context c) {
+        return Device.current(c) == Device.PHONE && android.os.Build.VERSION.SDK_INT >= 36
+                && AcePerformancePolicy.matches(android.os.Build.VERSION.SDK_INT,
+                        android.os.Build.SOC_MODEL, android.os.Build.MODEL, android.os.Build.DEVICE);
+    }
+
     private static boolean prefersTurnipSoc() {
         if (android.os.Build.VERSION.SDK_INT < 31) return false;
         String soc = android.os.Build.SOC_MODEL;
@@ -241,6 +247,8 @@ final class Gpu {
                 // host's options (-v, --trace: a line for each command buffer), after
                 // the driver's, so that they can change them. Production boots omit -v.
                 List<String> cmd = a.command(libs, host, policy.turnip);
+                if (device == Device.PHONE && acePerformance(c) && a.driver == Driver.TURNIP)
+                    cmd.add("--balanced-frame-hints");
                 cmd.addAll(hostFlags(home));
                 PhoneDisplay drawn = a.probe.cpuRendering() ? lighter : display;
                 // The pictures are the guest's panel (--mode): the app lays the panel out by
@@ -832,7 +840,8 @@ final class Gpu {
         // paces its frames at the limit and PanelView asks the panel for its reported rate.
         // Keep 60 Hz on small-floor GPUs (e.g. 2-core Mali-G57) so high-refresh panels do not saturate them.
         float allowed = allowedRate(c, device, a.small);
-        int limit = RefreshMode.current(c).hz;
+        RefreshMode mode = RefreshMode.current(c);
+        int limit = mode == RefreshMode.ADAPTIVE ? 120 : mode.hz;
         if (limit > 0 && allowed > limit) allowed = limit;
         if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
@@ -846,7 +855,8 @@ final class Gpu {
     enum RefreshMode {
         AUTO(R.string.settings_refresh_auto, R.string.settings_refresh_auto_detail, 0),
         HZ60(R.string.settings_refresh_60, R.string.settings_refresh_60_detail, 60),
-        HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30);
+        HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30),
+        ADAPTIVE(R.string.settings_refresh_ace_adaptive, R.string.settings_refresh_ace_adaptive_detail, 0);
 
         private static final String PREF = "refresh_mode";
         /** The earlier "Limit to 60 Hz" switch: still read, so that a person who set it keeps it. */
@@ -864,9 +874,16 @@ final class Gpu {
 
         static RefreshMode current(Context c) {
             String saved = WatchSettings.string(c, PREF, null);
-            if (saved == null) return WatchSettings.flag(c, LEGACY_CAP_60, false) ? HZ60 : AUTO;
-            try { return valueOf(saved); }
-            catch (IllegalArgumentException e) { return AUTO; }
+            if (saved == null) return WatchSettings.flag(c, LEGACY_CAP_60, false)
+                    || acePerformance(c) ? HZ60 : AUTO;
+            try {
+                RefreshMode mode = valueOf(saved);
+                return mode == ADAPTIVE && !acePerformance(c) ? AUTO : mode;
+            } catch (IllegalArgumentException e) { return AUTO; }
+        }
+
+        static RefreshMode[] modes(Context c) {
+            return acePerformance(c) ? values() : new RefreshMode[]{AUTO, HZ60, HZ30};
         }
 
         void save(Context c) {

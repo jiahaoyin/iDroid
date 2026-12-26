@@ -264,14 +264,15 @@ class FrameHint {
   };
 
   // `say` writes a line of the host's log.
-  explicit FrameHint(void (*say)(const char* fmt, ...), bool guest_work = true) : say_(say) {
+  explicit FrameHint(void (*say)(const char* fmt, ...), bool guest_work = true, bool balanced = false)
+      : say_(say), balanced_(balanced) {
     defaults();
     if (guest_work) seams_.guest_runtime = &GuestWork::runtime;
   }
 
   // A test's: the service and the process as `seams` gives them, with `manager` its own.
-  FrameHint(void (*say)(const char* fmt, ...), const Seams& seams, void* manager)
-      : say_(say), seams_(seams), manager_(manager) {
+  FrameHint(void (*say)(const char* fmt, ...), const Seams& seams, void* manager, bool balanced = false)
+      : say_(say), balanced_(balanced), seams_(seams), manager_(manager) {
     defaults();
     loaded_ = true;
   }
@@ -297,7 +298,9 @@ class FrameHint {
     std::lock_guard<std::mutex> hold(lock_);
     if (unsupported_ || !load()) return;
     const int64_t now = seams_.now();
-    const int64_t effective_target = (period_ns * 3) / 4;
+    // Balanced SM8550: reserve 1/8 rather than 1/4 of the frame as headroom.
+    // Real measured work is still reported; this only moderates the requested deadline.
+    const int64_t effective_target = balanced_ ? (period_ns * 7) / 8 : (period_ns * 3) / 4;
     // Record the panel-derived target before session creation so APerformanceHint_createSession
     // starts at the real refresh target (e.g. 6.25 ms at 120 Hz) rather than locking at 16.67 ms
     // on Android PowerHAL implementations that anchor session target on create.
@@ -460,6 +463,8 @@ class FrameHint {
   // The most ids a session is ever handed (see the header): below MediaTek's `>= 32` check and
   // within the 128-byte (32-id) vendor field.
   static constexpr size_t kMaxSessionThreads = 31;
+  size_t host_limit() const { return balanced_ ? 12 : kMaxSessionThreads; }
+  size_t guest_limit() const { return balanced_ ? 8 : kMaxSessionThreads; }
   // The most of iOS's threads kept as named: more than a session takes, so that one left out
   // of it is still there to take once others end.
   static constexpr size_t kMaxGuests = 128;
@@ -871,10 +876,10 @@ class FrameHint {
             });
         if (!enters_cap) return;
       }
-    } else if (session_ && eligible.size() > kMaxSessionThreads && tids_.size() == kMaxSessionThreads) {
+    } else if (session_ && eligible.size() > host_limit() && tids_.size() == host_limit()) {
       // Skip a Binder update or API 33 rebuild when only workers outside the cap changed.
       auto selected = preferred(classified);
-      selected.resize(kMaxSessionThreads);
+      selected.resize(host_limit());
       if (matches_current_session(selected)) return;
     }
     if (session_ && !seams_.set_threads) {
@@ -886,9 +891,9 @@ class FrameHint {
                            const std::vector<int32_t>& src, std::vector<int32_t>& ranked,
                            size_t& n) -> bool {
       ranked.clear();
-      if (src.size() > kMaxSessionThreads) {
+      if (src.size() > host_limit()) {
         ranked = preferred(src_classified);
-        n = std::min(ranked.size(), kMaxSessionThreads);
+        n = std::min(ranked.size(), host_limit());
         return try_threads(ranked, n);
       }
       n = src.size();
@@ -1043,7 +1048,7 @@ class FrameHint {
       guest_tids_.clear();
       return;
     }
-    size_t n = std::min(ranked.size(), kMaxSessionThreads);
+    size_t n = std::min(ranked.size(), guest_limit());
     if (try_guests(ranked, n)) return;
 
     // A transient guest exit between prune_guests() and create/setThreads can cause EINVAL.
@@ -1051,7 +1056,7 @@ class FrameHint {
     prune_guests();
     std::vector<int32_t> fresh = ranked_guests();
     if (fresh != ranked) {
-      const size_t fresh_n = std::min(fresh.size(), kMaxSessionThreads);
+      const size_t fresh_n = std::min(fresh.size(), guest_limit());
       const bool prefix_changed =
           fresh_n != n ||
           !std::equal(fresh.begin(), fresh.begin() + static_cast<std::ptrdiff_t>(fresh_n),
@@ -1122,6 +1127,7 @@ class FrameHint {
   }
 
   void (*say_)(const char* fmt, ...);
+  const bool balanced_;
   std::mutex lock_;  // all below
   Seams seams_;
   bool loaded_ = false, refused_ = false;

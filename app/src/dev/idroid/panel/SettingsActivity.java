@@ -1126,7 +1126,7 @@ public final class SettingsActivity extends Activity {
                                 R.string.settings_refresh_60, R.string.settings_refresh_30),
                 Page.DISPLAY, R.drawable.ic_ui_home_display, indigo);
         String refreshTitle = getString(R.string.settings_refresh);
-        for (Gpu.RefreshMode mode : Gpu.RefreshMode.values()) {
+        for (Gpu.RefreshMode mode : Gpu.RefreshMode.modes(this)) {
             indexOption(getString(mode.label), Page.DISPLAY, refreshTitle,
                     "refresh display screen hz " + searchTranslations(mode.label)
                             + " " + searchTranslations(mode.detail),
@@ -2276,10 +2276,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private void chooseRefreshMode(Gpu.RefreshMode current) {
-        Gpu.RefreshMode[] modes = Gpu.RefreshMode.values();
+        Gpu.RefreshMode[] modes = Gpu.RefreshMode.modes(this);
         String[] labels = new String[modes.length];
         for (int i = 0; i < modes.length; i++) labels[i] = getString(modes[i].label);
-        ui.choose(getString(R.string.settings_refresh), labels, current.ordinal(), which -> {
+        ui.choose(getString(R.string.settings_refresh), labels, java.util.Arrays.asList(modes).indexOf(current), which -> {
             modes[which].save(this);
             render();
         });

@@ -682,7 +682,7 @@ class DisplayOut {
   ANativeWindow* window_ = nullptr;  // initial window, for graphics device creation only
   DisplayGate gate_;
   DisplayPace pace_;
-  std::atomic<int64_t> display_period_ns_{0};  // live physical panel period from kDisplayRefresh (0: unset)
+  std::atomic<int64_t> display_period_ns_{0};  // effective panel pacing period from kDisplayRefresh (0: unset)
 
   std::mutex lock_;  // all below
   AImageReader* reader_ = nullptr;

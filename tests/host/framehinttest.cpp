@@ -1746,6 +1746,44 @@ void test_guest_prioritizes_springboard_without_starving_apps() {
 }
 
 
+void test_balanced_sm8550_hints() {
+  Fake fake;
+  g = &fake;
+  fake.self = 100;
+  for (int32_t tid = 100; tid < 141; ++tid) fake.threads.push_back(tid);
+  fake.frame = {101, 102};
+  fake.guests[499] = "backboardd";
+  fake.guests[501] = "SpringBoard";
+  FrameHint hint(seam_say, test_seams(), &fake, true);
+  hint.add_guest(499, true);
+  hint.add_guest(501);
+  for (int32_t tid = 502; tid < 540; ++tid) {
+    fake.guests[tid] = "app";
+    hint.add_guest(tid);
+  }
+  hint.report(5000000, 16666666);
+  check(fake.made.size() == 2 && fake.made[0].size() == 12 && fake.made[1].size() == 8,
+        "balanced profile limits host/guest ADPF sessions to 12/8");
+  check(fake.made_targets.size() == 2 && fake.made_targets[0] == 14583332 &&
+            fake.made_targets[1] == 14583332,
+        "balanced 60 Hz deadline is 7/8 of period for both sessions");
+  if (fake.made.size() == 2) {
+    const auto& host = fake.made[0];
+    const auto& guest = fake.made[1];
+    check(std::find(host.begin(), host.end(), 100) != host.end() &&
+          std::find(host.begin(), host.end(), 101) != host.end(),
+          "balanced host protects reporter and critical frame thread");
+    check(std::find(guest.begin(), guest.end(), 499) != guest.end() &&
+          std::find(guest.begin(), guest.end(), 501) != guest.end() &&
+          std::find(guest.begin(), guest.end(), 539) != guest.end(),
+          "balanced guest protects compositor, SpringBoard and newest app");
+  }
+  fake.now += 100000000;
+  hint.report(6000000, 8333333);
+  check(!fake.targets.empty() && fake.targets.back() == 7291666,
+        "balanced hints follow the 120 Hz transition");
+}
+
 void test_session_creates_with_panel_target() {
   Fake fake;
   g = &fake;
@@ -2464,6 +2502,7 @@ int main() {
   test_same_tid_activity_and_tier_precedence();
   test_refused_same_tid_rotation_keeps_session_size();
   test_reporter_handoff_with_vgpu_ticks();
+  test_balanced_sm8550_hints();
   test_session_creates_with_panel_target();
   test_guest_reopens_with_live_host_target();
   test_snapshot_filters_exited_threads();

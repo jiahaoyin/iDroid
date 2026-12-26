@@ -16,6 +16,11 @@ import java.io.File;
 final class HomeReady {
     private static final String NAME = "home-ready";
     private static final String REBOOT_REQUEST = "reboot-request";
+    private static final String REFRESH_FOREGROUND = "refresh-foreground";
+
+    static File refreshForeground(Context c) {
+        return new File(dir(c), REFRESH_FOREGROUND);
+    }
 
     private static File dir(Context c) {
         // Not /var/run: the boot makes that anew, and a watch on the one before sees nothing.
@@ -26,6 +31,7 @@ final class HomeReady {
     static void forget(Context c) {
         new File(dir(c), NAME).delete();
         new File(dir(c), REBOOT_REQUEST).delete();
+        refreshForeground(c).delete();
     }
 
     /** Has the Home Screen of the system that runs been up for `ms`? */

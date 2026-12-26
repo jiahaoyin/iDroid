@@ -448,4 +448,10 @@
     <string name="settings_mac_orientation">显示方向</string>
     <string name="settings_mac_orientation_landscape">横屏</string>
     <string name="settings_mac_orientation_portrait">竖屏</string>
+    <string name="ace_direct_title">GPU 直接显示链路</string>
+    <string name="ace_direct_detail">优先单跳显示传输，校验身份后可回退中转链路。重启客体生效。</string>
+    <string name="ace_phase_title">自适应帧相位</string>
+    <string name="ace_phase_detail">实验性帧截止时间反馈，改善触控与画面同步。重启客体生效。</string>
+    <string name="ace_home_title">桌面短时大核调度</string>
+    <string name="ace_home_detail">实验性短时使用现有快核，可能增加发热。默认关闭，重启客体生效。</string>
 </resources>

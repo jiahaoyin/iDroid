@@ -174,8 +174,8 @@ final class PanelLink {
      * A touch change that happened at `nanos` of the monotonic clock (a MotionEvent's time);
      * 0: now, as the server gets it.
      */
-    synchronized void touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
-        if (!inputReady) return;
+    synchronized boolean touch(long nanos, int finger, int phase, float x, float y, boolean trackpad) {
+        if (!inputReady) return false;
         // iOS can miss the first orientation during startup. Without a fresh sample,
         // AssistiveTouch can wait for the phone to turn before opening its menu.
         if (!trackpad && firstTouch && phase == DOWN) {
@@ -183,6 +183,7 @@ final class PanelLink {
             sensors.refreshOrientation();
         }
         sample(nanos, trackpad ? TRACKPAD : TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y);
+        return true;
     }
 
     /** An Apple Pencil stylus pose and sample (hostlink.h), taken at `nanos` of the monotonic clock. */

@@ -112,7 +112,7 @@ final class UpdateCheck {
 
     /** Whether beta builds are offered as well as releases (the settings' switch). */
     static boolean beta(Context c) {
-        return prefs(c).getBoolean(BETA, false);
+        return prefs(c).getBoolean(BETA, currentVersion(c).matches(".*-[0-9]+-g[0-9a-f]+"));
     }
 
     static void setBeta(Context c, boolean on) {
@@ -161,11 +161,14 @@ final class UpdateCheck {
      * was kept serves.
      */
     private static Release site(Context c, String current, boolean chinese, boolean beta) throws IOException {
-        String tag = UpdateSite.tagOf(redirect(UpdateSite.latest(), current));
+        String tag = null;
+        try { tag = UpdateSite.tagOf(redirect(UpdateSite.latest(), current)); }
+        catch (IOException error) { if (!beta) throw error; }
         String version = UpdateSite.versionOfTag(tag);
-        if (version == null || version.isEmpty()) throw new IOException("the latest release is not named");
+        if ((version == null || version.isEmpty()) && !beta)
+            throw new IOException("the latest release is not named");
         Release newer = null;
-        if (compare(version, current) > 0) {
+        if (version != null && compare(version, current) > 0) {
             Cached cached = kept(c, tag);
             UpdateFeed.Entry e = cached == null ? null : cached.entry;
             if (e == null) {  // a new release: what the feed says of it is read once
@@ -208,7 +211,7 @@ final class UpdateCheck {
 
     /** A release of a tag as the site gives it: the APK by the name the workflow gives it, in the browser as before. */
     private static Release release(String version, String notes, String tag, boolean beta, String current) {
-        return new Release(version, "iDroid " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
+        return new Release(version, "AcePanel " + version, notes, UpdateSite.asset(tag), UpdateSite.page(tag), beta);
     }
 
     /** Whether the address has the file (a HEAD, not the file). */
@@ -467,13 +470,19 @@ final class UpdateCheck {
             if (code != 200) throw new java.io.IOException("HTTP " + code);
             JSONObject j = new JSONObject(read(h.getInputStream()));
             String tag = j.getString("tag_name");
-            String page = j.optString("html_url", "https://github.com/" + REPO + "/releases/latest");
+            if (beta ? !BETA_TAG.equals(tag) || !j.optBoolean("prerelease")
+                     : j.optBoolean("prerelease") || !tag.startsWith("v"))
+                throw new IOException("wrong release channel");
+            if (!tag.matches("[A-Za-z0-9._/-]+") || !tag.equals(UpdateSite.tagOf(UpdateSite.page(tag))))
+                throw new IOException("invalid release tag");
+            String page = UpdateSite.page(tag);
             String download = page;
             JSONArray assets = j.optJSONArray("assets");
             for (int i = 0; assets != null && i < assets.length(); i++) {
                 JSONObject asset = assets.getJSONObject(i);
-                if (asset.optString("name").toLowerCase(Locale.ROOT).endsWith(".apk")) {
-                    download = asset.optString("browser_download_url", page);
+                if (asset.optString("name").equals("AcePanel-" + tag.replace('/', '-') + ".apk")
+                        && UpdateSite.asset(tag).equals(asset.optString("browser_download_url"))) {
+                    download = UpdateSite.asset(tag);
                     break;
                 }
             }

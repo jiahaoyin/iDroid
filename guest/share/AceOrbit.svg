@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <ellipse cx="512" cy="512" rx="320" ry="170" transform="rotate(-36 512 512)" fill="none" stroke="#4FD9C6" stroke-width="46"/>
+  <ellipse cx="512" cy="512" rx="320" ry="170" transform="rotate(36 512 512)" fill="none" stroke="#81A7FF" stroke-width="46"/>
+  <circle cx="512" cy="512" r="70" fill="#F1F6FF"/>
+</svg>

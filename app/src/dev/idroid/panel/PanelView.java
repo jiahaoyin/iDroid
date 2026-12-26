@@ -72,6 +72,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      */
     private volatile int requestedHz;
     private volatile int appliedHz;
+    private long lastLatencyProbe;
     private final boolean acePerformance;
     private final AcePerformancePolicy.ThermalGate aceThermal = new AcePerformancePolicy.ThermalGate();
     private volatile int aceThermalCap = 120;
@@ -2332,7 +2333,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case 3:  slots.fingerX[finger] = v;      slots.fingerY[finger] = 1f - u; break;
             default: slots.fingerX[finger] = u;      slots.fingerY[finger] = v;      break;
         }
-        link.touch(nanos, finger, phase, slots.fingerX[finger], slots.fingerY[finger], touchMode != MacTouchMode.TOUCHSCREEN);
+        if (link.touch(nanos, finger, phase, slots.fingerX[finger], slots.fingerY[finger],
+                touchMode != MacTouchMode.TOUCHSCREEN) && acePerformance
+                && (phase == PanelLink.DOWN || phase == PanelLink.MOVE)
+                && nanos > 0 && nanos - lastLatencyProbe >= 250_000_000L) {
+            lastLatencyProbe = nanos;
+            DisplayLink.noteInput(this, nanos);
+        }
     }
 
     // ---- Android's back ----

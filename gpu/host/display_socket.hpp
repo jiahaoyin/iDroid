@@ -13,7 +13,7 @@ namespace display_socket {
 
 // The normal app launches the host itself. Never replace a development relay command.
 inline pid_t direct_parent(const char* opt, const char* relay) {
-  if (!opt || strcmp(opt, "1") || relay[0] != '/' || strpbrk(relay, " \t\r\n") ||
+  if (!opt || (strcmp(opt, "1") && strcmp(opt, "auto")) || relay[0] != '/' || strpbrk(relay, " \t\r\n") ||
       strcmp(strrchr(relay, '/'), "/libidroidrelay.so"))
     return 0;
   return getppid();

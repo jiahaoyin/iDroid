@@ -38,6 +38,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "touch_latency.h"
 #include "../../kernel/display_link.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "iDroid", __VA_ARGS__)
@@ -593,6 +594,35 @@ static int64_t fence_time(int fd) {
   return t;
 }
 
+// Never block the Android input thread for diagnostic samples. The existing present-fence
+// thread supplies only frames from the live generation, so no extra waiter or GPU flush is used.
+static pthread_mutex_t g_touch_latency_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct TouchLatency g_touch_latency;
+
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_noteInputNative(JNIEnv* env, jclass cls, jlong event_ns) {
+  (void)env;
+  (void)cls;
+  if (pthread_mutex_trylock(&g_touch_latency_lock) != 0) return;
+  touch_latency_input(&g_touch_latency, event_ns, mono_ns());
+  pthread_mutex_unlock(&g_touch_latency_lock);
+}
+
+static void touch_latency_present(int64_t submitted, int64_t latch, int64_t glass) {
+  if (!submitted || !glass || pthread_mutex_trylock(&g_touch_latency_lock) != 0) return;
+  struct TouchLatency* t = &g_touch_latency;
+  if (touch_latency_frame(t, submitted, latch, glass)) {
+    LOGI("Ace touch proxy: n=%u expired=%u event_queue p95=%ums queue_submit p95=%ums submit_glass p95=%ums event_glass p50=%ums p95=%ums p99=%ums",
+         t->samples, t->expired, touch_latency_percentile(t->bins[0], t->samples, 95),
+         touch_latency_percentile(t->bins[1], t->samples, 95),
+         touch_latency_percentile(t->bins[2], t->samples, 95),
+         touch_latency_percentile(t->bins[3], t->samples, 50),
+         touch_latency_percentile(t->bins[3], t->samples, 95),
+         touch_latency_percentile(t->bins[3], t->samples, 99));
+    touch_latency_reset_window(t);
+  }
+  pthread_mutex_unlock(&g_touch_latency_lock);
+}
+
 static void* glass_main(void* arg) {
   (void)arg;
   pthread_setname_np(pthread_self(), "display-glass");
@@ -626,6 +656,7 @@ static void* glass_main(void* arg) {
                                    (uint32_t)lead_ns};
     pthread_mutex_lock(&g_client_lock);
     if (frame.generation == g_generation && g_client >= 0) {
+      touch_latency_present(frame.timing.submitted, frame.latch_ns, glass_ns);
       ssize_t sent;
       if (ready && glass_ns > ready && glass_ns - ready <= UINT32_MAX) {
         int64_t due = frame.timing.deadline;

@@ -10,6 +10,7 @@
 // It connects to the app's socket and ends when either side does.
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <poll.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -87,7 +88,7 @@ static int carry(int from, int to) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: %s FD\n", argv[0]);
+    fprintf(stderr, "usage: %s FD [APP_PID]\n", argv[0]);
     return 2;
   }
   char* end = NULL;
@@ -98,6 +99,13 @@ int main(int argc, char** argv) {
     return 2;
   }
   int host = (int)parsed_fd;
+  pid_t expected = 0;
+  if (argc > 2) {
+    errno = 0;
+    long parsed_pid = strtol(argv[2], &end, 10);
+    if (errno || end == argv[2] || *end || parsed_pid <= 1 || parsed_pid > INT_MAX) return 2;
+    expected = (pid_t)parsed_pid;
+  }
   struct sockaddr_un sa = {0};
   sa.sun_family = AF_UNIX;
   const char* name = getenv(IDROID_COMPANION_DISPLAY_ENV) ? IDROID_COMPANION_DISPLAY_NAME : IDROID_DISPLAY_LINK_NAME;
@@ -108,12 +116,13 @@ int main(int argc, char** argv) {
     int app = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
     if (app < 0) return 1;
     if (connect(app, (struct sockaddr*)&sa, length) == 0) {
-      if (getenv(IDROID_COMPANION_DISPLAY_ENV)) {
+      {  // The relay always runs as its app user. Never send handles across UIDs.
         struct ucred peer;
         socklen_t len = sizeof peer;
-        if (getsockopt(app, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || len != sizeof peer || peer.uid != getuid()) {
+        if (getsockopt(app, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || len != sizeof peer
+            || peer.uid != getuid() || (expected > 1 && peer.pid != expected)) {
           close(app);
-          return 1;
+          return expected > 1 ? 3 : 1;
         }
       }
       struct pollfd p[2] = {{host, POLLIN, 0}, {app, POLLIN, 0}};
@@ -137,6 +146,7 @@ int main(int argc, char** argv) {
     }
     const int why = errno;
     close(app);
+    if (expected > 1 && kill(expected, 0) != 0 && errno == ESRCH) return 3;
     struct pollfd p = {host, 0, 0};
     if (poll(&p, 1, 500) > 0 && p.revents & (POLLHUP | POLLERR)) return 0;
     if (why != ECONNREFUSED && why != ENOENT && why != EAGAIN) {

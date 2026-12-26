@@ -450,4 +450,10 @@
     <string name="settings_priv_status_shizuku_root">Active (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Active (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Tap to connect or change mode</string>
+    <string name="ace_direct_title">Direct GPU display link</string>
+    <string name="ace_direct_detail">Try the single-hop display transport, with authenticated relay fallback. Restart to apply.</string>
+    <string name="ace_phase_title">Adaptive frame phase</string>
+    <string name="ace_phase_detail">Experimental frame-deadline feedback for smoother touch and presentation. Restart to apply.</string>
+    <string name="ace_home_title">Home Screen core boost</string>
+    <string name="ace_home_detail">Experimental short boost on existing fast cores; may increase heat. Off by default. Restart to apply.</string>
 </resources>

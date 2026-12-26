@@ -467,13 +467,14 @@ class DisplayOut {
     pace_.set_active(state == DisplayGate::State::kShowing && !hidden_);
   }
 
-  pid_t start_relay(int& fd) {
+  pid_t start_relay(int& fd, pid_t expected_parent = 0) {
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
       say_("the display: no socket pair (%s)", strerror(errno));
       return -1;
     }
-    const std::string command = "exec " + relay_ + " " + std::to_string(sv[1]);
+    std::string command = "exec " + relay_ + " " + std::to_string(sv[1]);
+    if (expected_parent > 1) command += " " + std::to_string(expected_parent);
     const pid_t pid = fork();
     if (pid == 0) {
       fcntl(sv[1], F_SETFD, 0);
@@ -515,16 +516,24 @@ class DisplayOut {
   void link_loop(pid_t parent) {
     pthread_setname_np(pthread_self(), "display-link");
     const char* name = getenv(IDROID_COMPANION_DISPLAY_ENV) ? IDROID_COMPANION_DISPLAY_NAME : IDROID_DISPLAY_LINK_NAME;
+    const char* mode = getenv("IDROID_DISPLAY_DIRECT");
+    const bool automatic = mode && !strcmp(mode, "auto");
+    unsigned retries = 0;
     for (;;) {
       auto link = display_socket::connect_parent(parent, name);
-      if (link.retry) {
+      if (link.retry && (!automatic || ++retries < 4)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         continue;
       }
+      // Never cross to a name-only relay while the original parent remains alive.
+      // The fallback independently checks the app's credentials before forwarding.
+      const pid_t expected = link.retry ? parent : 0;
+      retries = 0;
       int socket_fd = link.fd;
       pid_t pid = 0;
       if (socket_fd < 0) {
-        pid = start_relay(socket_fd);
+        if (expected > 1) say_("the display: authenticated relay fallback");
+        pid = start_relay(socket_fd, expected);
         if (pid < 0) return;
       } else {
         say_("the display: direct app link");

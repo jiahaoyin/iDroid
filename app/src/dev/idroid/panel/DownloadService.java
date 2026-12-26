@@ -29,8 +29,8 @@ import java.io.IOException;
  * screen is off: they take a while.
  */
 public final class DownloadService extends Service {
-    static final String START = "dev.idroid.panel.download.START", PAUSE = "dev.idroid.panel.download.PAUSE";
-    private static final String CLEAN = "dev.idroid.panel.download.CLEAN";
+    static final String START = "io.aceidroid.oneplus.download.START", PAUSE = "io.aceidroid.oneplus.download.PAUSE";
+    private static final String CLEAN = "io.aceidroid.oneplus.download.CLEAN";
     private static final String CHANNEL = "download";
     private static final int NOTIFICATION = 1;
 

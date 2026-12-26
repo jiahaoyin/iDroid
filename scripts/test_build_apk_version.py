@@ -15,6 +15,8 @@ class ApkVersion(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         (self.root / "scripts").mkdir()
         shutil.copy(Path(__file__).with_name("build-apk.sh"), self.root / "scripts")
+        shutil.copy(Path(__file__).with_name("ace-brand-res.py"), self.root / "scripts")
+        (self.root / "app/res").mkdir(parents=True)
         jar = self.root / "sdk/platforms/android-37/android.jar"
         jar.parent.mkdir(parents=True)
         jar.touch()
@@ -26,7 +28,7 @@ class ApkVersion(unittest.TestCase):
         aapt = tools / "aapt2"
         aapt.write_text('#!/bin/sh\n[ "$1" = link ] || exit 0\nprintf "%s\\n" "$@" > args\nexit 42\n')
         aapt.chmod(0o755)
-        for name in ("dirname", "ls", "sort", "tail", "sed", "rm", "mkdir", "git"):
+        for name in ("dirname", "ls", "sort", "tail", "sed", "rm", "mkdir", "git", "python3"):
             (tools / name).symlink_to(shutil.which(name))
         self.env = dict(PATH=str(tools), HOME=str(self.root), ANDROID_HOME=str(self.root / "sdk"),
                         GIT_CEILING_DIRECTORIES=str(self.root.parent), GIT_CONFIG_NOSYSTEM="1")

@@ -39,9 +39,9 @@ public final class SetupActivity extends Activity {
     private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, FIRST_BOOT }
 
     /** An extra: the guide starts at the firmware step (a device whose system Settings deleted). */
-    static final String FIRMWARE_STEP = "dev.idroid.panel.setup.FIRMWARE";
+    static final String FIRMWARE_STEP = "io.aceidroid.oneplus.setup.FIRMWARE";
     /** Opens at the GPU step after a host startup failure (Kernel.gpuRequired). */
-    static final String GPU_STEP = "dev.idroid.panel.setup.GPU";
+    static final String GPU_STEP = "io.aceidroid.oneplus.setup.GPU";
 
     private Ui ui;
     private int WHITE, GREY, GREEN, BLUE, AMBER, RED, CARD;  // the palette (Ui), under the names the code reads

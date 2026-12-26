@@ -28,6 +28,21 @@ final class ThermalSnapshot {
         // Skip bandwidth governors such as gpu-bus and gpu-memlat.
         else samples(out, new File(sys, "class/devfreq"), "([a-z0-9._:-]+[.:])?(gpu|mali|kgsl-3d0)",
                 "cur_freq", 16);
+        File kgsl = new File(sys, "class/kgsl/kgsl-3d0");
+        out.append("\n- KGSL read-only diagnostic snapshot: ");
+        int at = out.length();
+        for (String name : new String[]{"max_gpuclk", "gpu_available_frequencies", "gpubusy",
+                "gpu_busy_percentage", "min_pwrlevel", "max_pwrlevel", "thermal_pwrlevel",
+                "num_pwrlevels", "reset_count", "devfreq/cur_freq", "devfreq/max_freq",
+                "devfreq/min_freq", "devfreq/governor"}) {
+            String value = read(new File(kgsl, name));
+            if (value == null || !value.matches("[a-zA-Z0-9_%+.,: -]+")) continue;
+            if (out.length() != at) out.append(", ");
+            out.append(name).append('=').append(value);
+        }
+        if (out.length() == at) out.append("unavailable");
+        out.append("\n- CPU policy maxima (kHz): ");
+        samples(out, new File(sys, "devices/system/cpu/cpufreq"), "policy[0-9]+", "scaling_max_freq", 16);
         out.append("\n- Thermal zones at export (raw temp): ");
         samples(out, new File(sys, "class/thermal"), "thermal_zone[0-9]+", "temp", 32);
         return out.toString();

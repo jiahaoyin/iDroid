@@ -14,6 +14,7 @@
 
 #include "../../gpu/host/display_pace.hpp"
 #include "../../kernel/display_link.h"
+#include "../../app/jni/touch_latency.h"
 
 namespace {
 
@@ -40,6 +41,25 @@ void test_refresh_rate_conversion() {
   check(display_refresh_period_ns(std::numeric_limits<float>::quiet_NaN()) == 0, "NaN Hz rejected");
   check(display_refresh_period_ns(std::numeric_limits<float>::infinity()) == 0, "+Inf Hz rejected");
   check(display_refresh_period_ns(-std::numeric_limits<float>::infinity()) == 0, "-Inf Hz rejected");
+}
+
+void test_touch_latency_proxy() {
+  struct TouchLatency t{};
+  const int64_t ms = 1000000;
+  touch_latency_input(&t, 10*ms, 15*ms);
+  check(!touch_latency_frame(&t, 14*ms, 16*ms, 20*ms) && t.samples == 0,
+        "already submitted frame cannot satisfy touch proxy");
+  check(!touch_latency_frame(&t, 20*ms, 24*ms, 30*ms) && t.samples == 1,
+        "next valid subsequently submitted frame records proxy");
+  check(touch_latency_percentile(t.bins[0], 1, 95) == 5 &&
+        touch_latency_percentile(t.bins[3], 1, 95) == 20, "proxy stage durations");
+  touch_latency_input(&t, 100*ms, 105*ms);
+  check(!t.queued, "sampling is rate limited");
+  touch_latency_input(&t, 300*ms, 305*ms);
+  check(!touch_latency_frame(&t, 310*ms, 320*ms, 900*ms) && t.expired == 1,
+        "expired proxy discarded");
+  touch_latency_reset_window(&t);
+  check(t.samples == 0 && t.expired == 0, "diagnostic window reset");
 }
 
 void test_explicit_policy_period() {
@@ -561,6 +581,7 @@ void test_display_pace() {
 int main() {
   test_refresh_rate_conversion();
   test_explicit_policy_period();
+  test_touch_latency_proxy();
   test_refresh_rate_selection();
   test_display_switch_transitions();
   test_frame_flow_detection();

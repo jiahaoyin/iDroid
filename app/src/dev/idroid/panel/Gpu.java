@@ -35,7 +35,7 @@ final class Gpu {
     // Abstract socket names are shared with other boots, including hosts started by run-as.
     // Never reuse a name across launches, even when retrying the same device and driver.
     static String newSocket(boolean probe) {
-        return (probe ? "@dev.idroid.panel.gpu-probe." : "@dev.idroid.panel.gpu.") + UUID.randomUUID();
+        return (probe ? "@io.aceidroid.oneplus.gpu-probe." : "@io.aceidroid.oneplus.gpu.") + UUID.randomUUID();
     }
 
     /** The Metal bundle: the phone's, the watch's, and macOS's (Contents/MacOS layout). */
@@ -100,6 +100,19 @@ final class Gpu {
         return Device.current(c) == Device.PHONE && android.os.Build.VERSION.SDK_INT >= 36
                 && AcePerformancePolicy.matches(android.os.Build.VERSION.SDK_INT,
                         android.os.Build.SOC_MODEL, android.os.Build.MODEL, android.os.Build.DEVICE);
+    }
+
+    static boolean aceOption(Context c, String key, boolean fallback) {
+        return acePerformance(c) && c.getSharedPreferences("panel", Context.MODE_PRIVATE)
+                .getBoolean(key, fallback);
+    }
+
+    static final String ACE_DIRECT = "ace-direct-display";
+    static final String ACE_PHASE = "ace-adaptive-phase";
+    static final String ACE_HOME = "ace-home-cores";
+
+    static void setAceOption(Context c, String key, boolean enabled) {
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(key, enabled).apply();
     }
 
     private static boolean prefersTurnipSoc() {
@@ -247,8 +260,11 @@ final class Gpu {
                 // host's options (-v, --trace: a line for each command buffer), after
                 // the driver's, so that they can change them. Production boots omit -v.
                 List<String> cmd = a.command(libs, host, policy.turnip);
-                if (device == Device.PHONE && acePerformance(c) && a.driver == Driver.TURNIP)
+                if (device == Device.PHONE && acePerformance(c) && a.driver == Driver.TURNIP) {
                     cmd.add("--balanced-frame-hints");
+                    if (aceOption(c, ACE_DIRECT, true))
+                        Collections.addAll(cmd, "--env", "IDROID_DISPLAY_DIRECT=auto");
+                }
                 cmd.addAll(hostFlags(home));
                 PhoneDisplay drawn = a.probe.cpuRendering() ? lighter : display;
                 // The pictures are the guest's panel (--mode): the app lays the panel out by

@@ -290,6 +290,13 @@ final class Kernel {
             cmd.add("0");
         }
         boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
+        if (!cpuDisplay && device == Device.PHONE && Gpu.acePerformance(c)
+                && program.isEmpty() && !safe) {
+            if (Gpu.aceOption(c, Gpu.ACE_PHASE, true) && !extra.contains("--adaptive-phase"))
+                cmd.add("--adaptive-phase");
+            if (Gpu.aceOption(c, Gpu.ACE_HOME, false) && !extra.contains("--home-cores"))
+                cmd.add("--home-cores");
+        }
         if (cpuDisplay && !safe && program.isEmpty() && !Gpu.cpuAllowed(c, home)
                 && !BootStats.requestsGpu(withProgram(extra))) {
             // No boot drawn on the CPU that was not chosen (Gpu.cpuAllowed): the app says why

@@ -28,7 +28,7 @@ public final class ThermalSnapshotTest {
         File sys = Files.createTempDirectory("thermal-test").toFile();
         try {
             String empty = ThermalSnapshot.describe(sys, -1);
-            if (empty.split("unavailable", -1).length != 5) throw new AssertionError(empty);
+            if (empty.split("unavailable", -1).length != 7) throw new AssertionError(empty);
             contains(ThermalSnapshot.describe(sys, 0), "status at export: none");
             contains(ThermalSnapshot.describe(sys, 7), "status at export: 7");
 
@@ -56,9 +56,19 @@ public final class ThermalSnapshotTest {
             }
 
             put(sys, "class/kgsl/kgsl-3d0/gpuclk", "480000000\n");
+            put(sys, "class/kgsl/kgsl-3d0/max_gpuclk", "680000000\n");
+            put(sys, "class/kgsl/kgsl-3d0/gpubusy", "65 100\n");
+            put(sys, "class/kgsl/kgsl-3d0/devfreq/governor", "msm-adreno-tz\n");
+            put(sys, "class/kgsl/kgsl-3d0/reset_count", "bad\n- injected");
+            put(sys, cpu + "0/scaling_max_freq", "2100000\n");
             for (int i = 3; i <= 32; i++) put(sys, zone + i + "/temp", "34000");
             sample = ThermalSnapshot.describe(sys, 2);
             contains(sample, "kgsl-3d0=480000000");
+            contains(sample, "max_gpuclk=680000000");
+            contains(sample, "gpubusy=65 100");
+            contains(sample, "devfreq/governor=msm-adreno-tz");
+            contains(sample, "CPU policy maxima (kHz): policy0=2100000");
+            if (sample.contains("injected") || sample.contains("reset_count=")) throw new AssertionError(sample);
             contains(sample, "thermal_zone31=34000 (truncated)");
             if (sample.contains("thermal_zone32") || sample.contains("18500000.gpu")) throw new AssertionError(sample);
         } finally {

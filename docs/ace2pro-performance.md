@@ -110,3 +110,67 @@ thermal hysteresis, saver/guest ceilings and stale foreground results.
 critical thread priorities and existing fallbacks. `displayrefreshtest.cpp`
 covers the explicit policy period and existing display-release pacing.
 An actual Android/guest build and physical measurements are still required.
+
+---
+
+# AcePanel — OnePlus Ace 2 Pro performance profile
+
+Target: OnePlus Ace 2 Pro (PJA110), Snapdragon 8 Gen 2 / SM8550, Adreno 740,
+Android 16. Other devices retain ordinary defaults. CPU count and RAM alone
+are not a guarantee of frame pacing. This is an application-side profile;
+it does not flash partitions, install host kernel modules, change CPU/GPU
+governors, bypass SELinux, or disable thermal limits.
+
+## Rendering, input and power
+- Default desktop target is 60 Hz (16.67 ms budget); the reviewed app allowlist
+  can request up to 120 Hz (8.33 ms), subject to host display, thermal state and
+  guest support. Use the refresh and graphics options to compare configurations.
+- Try the permitted direct display socket with bounded retries; fall back to an
+  authenticated same-UID relay if direct connection fails. This reduces one
+  potential interprocess hop, not hardware GPU passthrough. Turnip (Vulkan) and
+  the existing native-buffer/fence infrastructure remain the render paths.
+- Adaptive display phase is enabled for the targeted hardware profile;
+  optional home-core affinity remains off by default. Preserve normal thermal
+  throttling and balanced Android performance hints.
+- Touch diagnostics measure admitted input → a subsequent submitted/present-fenced
+  frame. The percentiles are a bounded sampled pipeline proxy, not causal
+  touch-to-photon timing or a display-panel latency measurement. No touch
+  coordinates are collected. No continuous sysfs polling is introduced.
+- Log export adds read-only, best-effort KGSL frequency, utilization, power
+  levels, reset count, devfreq and CPU policy maxima, and reports unavailable
+  values when Android denies access. These are useful for identifying
+  clock throttling, GPU load and CPU scheduling limits.
+
+OEM reference (public OnePlus Android 16 Ace 2 Pro release):
+- [SM8550 modules/device tree, including QCOM graphics-kernel KGSL](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8550/tree/oneplus/sm8550_b_16.0.0_ace_2_pro)
+- [SM8550 kernel](https://github.com/OnePlusOSS/android_kernel_oneplus_sm8550)
+- [Common kernel](https://github.com/OnePlusOSS/android_kernel_common_oneplus_sm8550)
+
+These sources inform node names and device capabilities; no OEM modules or
+device tree binaries are compiled into the APK. Their ABI may differ from the
+installed ColorOS kernel. Access to GPU/display sysfs is not assumed.
+
+## Identity and signed updates
+Package: `io.aceidroid.oneplus`, visible name: AcePanel. The independent icon
+and package avoid ambiguity with upstream iDroid. An existing upstream
+install cannot be upgraded in place; install AcePanel separately. Guest data
+and permissions may need recreation.
+
+The owner repository uses the `ACE_SIGNING_BUNDLE` encrypted Actions secret
+with the original private backup. Never commit the JKS or password. The public
+certificate fingerprint is pinned in `scripts/ace-signing.sha256`; build
+fails closed if the bundle is missing or the certificate differs.
+The optimization branch publishes the prerelease `beta`, and `v*` tags
+publish stable releases. The updater selects this repository and channel,
+checks asset identity, and Android verifies the signature on install.
+A private release repository would require separate authenticated download
+design; no GitHub personal access token is embedded in the app.
+
+## Device validation
+Compare stock settings with Ace defaults and individual toggles, on the
+same guest image, resolution, brightness and ambient conditions. Check
+home scrolling and animations, app launches, Safari/Photos at 60/120 Hz,
+idle and 15-minute interactive sessions. Export logs for present cadence,
+touch proxy P50/P95/P99, GPU driver path/fallback, thermal status and
+available KGSL counters. Actual 60/120 stability, battery difference and
+touch-to-photon improvements require installed-device measurement.

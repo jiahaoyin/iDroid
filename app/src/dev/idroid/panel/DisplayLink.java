@@ -134,6 +134,12 @@ final class DisplayLink {
         }
     }
 
+    static synchronized void noteInput(PanelView view, long eventNs) {
+        if (LOADED && view == owner) noteInputNative(eventNs);
+    }
+
+    private static native void noteInputNative(long eventNs);
+
     static synchronized void press(PanelView view, int guestHz) {
         if (view != owner || Build.VERSION.SDK_INT < 31) return;
         Display d = view.getDisplay();

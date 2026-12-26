@@ -50,7 +50,7 @@ public final class SettingsActivity extends Activity {
 
     private Ui ui;
     private int WHITE, GREY, GREEN, RED;  // the palette (Ui), under the names the code reads
-    static final String SITE = "https://idroid.run";
+    static final String SITE = "https://github.com/jiahaoyin/iDroid";
     static final String SOURCE = "https://github.com/" + UpdateCheck.REPO;
 
     private static final String EXTRA_PAGE = "page";
@@ -1720,6 +1720,17 @@ public final class SettingsActivity extends Activity {
         }
         ui.row(rate, getString(R.string.settings_refresh), getString(refresh.detail),
                 R.string.settings_refresh_help, v -> chooseRefreshMode(refresh));
+        if (Gpu.acePerformance(this)) {
+            ui.switchRow(rate, getString(R.string.ace_direct_title), getString(R.string.ace_direct_detail),
+                    Gpu.aceOption(this, Gpu.ACE_DIRECT, true),
+                    (button, checked) -> Gpu.setAceOption(this, Gpu.ACE_DIRECT, checked));
+            ui.switchRow(rate, getString(R.string.ace_phase_title), getString(R.string.ace_phase_detail),
+                    Gpu.aceOption(this, Gpu.ACE_PHASE, true),
+                    (button, checked) -> Gpu.setAceOption(this, Gpu.ACE_PHASE, checked));
+            ui.switchRow(rate, getString(R.string.ace_home_title), getString(R.string.ace_home_detail),
+                    Gpu.aceOption(this, Gpu.ACE_HOME, false),
+                    (button, checked) -> Gpu.setAceOption(this, Gpu.ACE_HOME, checked));
+        }
         ui.footer(rate, Device.current(this).words(getString(R.string.display_next_boot)));
         if (Gpu.cpuChosen(this)) {
             // Chosen in the guide, where the GPU could not draw for iOS: turned off from here.
@@ -3365,7 +3376,7 @@ public final class SettingsActivity extends Activity {
         ImageView icon = new ImageView(this);
         icon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         head.addView(icon, new LinearLayout.LayoutParams(dp(88), dp(88)));
-        TextView name = label(head, "iDroid", 24, WHITE);
+        TextView name = label(head, "AcePanel", 24, WHITE);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setPadding(0, dp(10), 0, 0);
         name.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -3391,7 +3402,7 @@ public final class SettingsActivity extends Activity {
         ui.footer(g, getString(R.string.settings_beta_note));
         paragraph(getString(R.string.about_body));
         g = group(null);
-        row(g, getString(R.string.about_site), "idroid.run", v -> UpdateCheck.open(this, SITE));
+        row(g, getString(R.string.about_site), "github.com/jiahaoyin/iDroid", v -> UpdateCheck.open(this, SITE));
         row(g, getString(R.string.about_source), "github.com/" + UpdateCheck.REPO, v -> UpdateCheck.open(this, SOURCE));
         row(g, getString(R.string.about_releases), null, v -> UpdateCheck.open(this, SOURCE + "/releases"));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
@@ -3686,7 +3697,7 @@ public final class SettingsActivity extends Activity {
     /** This device and app, as a Markdown list: the logs' device.txt. */
     static String device(android.content.Context c) {
         StringBuilder s = new StringBuilder();
-        s.append("- iDroid: ").append(UpdateCheck.currentVersion(c)).append('\n');
+        s.append("- AcePanel: ").append(UpdateCheck.currentVersion(c)).append('\n');
         try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getAssets().open("revision.txt"), "UTF-8"))) {
             String revision = in.readLine();
             if (!TextUtils.isEmpty(revision)) s.append("- APK source revision: ").append(revision).append('\n');

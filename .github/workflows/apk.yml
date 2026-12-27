@@ -12,13 +12,11 @@ on:
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/workflows/cache-prune.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   workflow_dispatch:
 
-# A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
-# the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
-# none, so each pull request would build the GPU library, Turnip and, on a Mac, the guest's parts
-# for itself. Pushes to main while one builds wait, the newest only: it is the next beta.
+# Let an active native/guest build populate its caches. A newer push supersedes only a
+# waiting run; the publish job still refuses to publish a stale optimization-branch head.
 concurrency:
   group: apk-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/optimization/sm8550-ace2pro' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -90,9 +88,15 @@ jobs:
       - uses: actions/checkout@v7
       - name: Xcode
         run: |
+          set -euo pipefail
           DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          test -d "$DEVELOPER_DIR" || { echo "::error::Required Xcode $XCODE_VERSION is not installed"; exit 1; }
+          export DEVELOPER_DIR
+          xcodebuild -version
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          [ "$SDK_VERSION" = "$XCODE_VERSION" ] ||
+            { echo "::error::Expected iOS SDK $XCODE_VERSION, found $SDK_VERSION"; exit 1; }
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
 
       # The Metal bundles are built from reims-vgpu's guest sources and gpu/bundle alone: kept by
       # themselves as well, so that a change to guest/ does not build them again.
@@ -136,30 +140,19 @@ jobs:
         with:
           name: ios
           path: build/ios/
-          retention-days: 1
+          retention-days: 7
+          overwrite: true
           if-no-files-found: error
 
-  build:
+  # Save guest output as soon as the Mac finishes, independently of Android
+  # compilation, so a later Linux failure cannot discard the scarce Mac build.
+  ios-persist:
     needs: [ios-kept, ios]
-    # ios skipped is the kept parts found; without this a skipped need skips this.
     if: >-
-      !cancelled() && needs.ios-kept.result == 'success'
-      && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
+      !cancelled() && needs.ios.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    outputs:
-      signed: ${{ steps.key.outputs.signed }}
-      version: ${{ steps.apk.outputs.version }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
-
-      # What `ios` has just made, or the kept one, which is kept here: saved and read on Linux
-      # alike, and only after `ios` passed. Before all that builds, so that a step that fails
-      # below does not lose them: on main, every pull request would then wait for a Mac to make
-      # them again. Kept parts that went between ios-kept's look and this (GitHub drops old
-      # caches) leave no artifact to take either, and the download fails: run it again.
       - uses: actions/cache/restore@v6
         id: kept
         with:
@@ -170,28 +163,32 @@ jobs:
         with:
           name: ios
           path: build/ios
+      - name: Check guest archive
+        run: tar -tf build/ios/ios.tar >/dev/null
       - uses: actions/cache/save@v6
         if: steps.kept.outputs.cache-hit != 'true'
         with:
           path: build/ios
           key: ${{ needs.ios-kept.outputs.key }}
 
-      - name: Toolchains
-        run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
-          [ -d "$NDK" ] || yes | "$SDKMANAGER" "ndk;$NDK_VERSION" >/dev/null
-          test -d "$NDK"
-          echo "ANDROID_NDK=$NDK" >> "$GITHUB_ENV"
-          JAR="$ANDROID_HOME/platforms/android-37.0/android.jar"
-          [ -f "$JAR" ] || yes | "$SDKMANAGER" "platforms;android-37.0" >/dev/null
-          test -f "$JAR"
-          command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
-
-      - uses: actions/setup-go@v7
+  # Android code and GPU/driver dependencies do not need the Mac or any guest
+  # binary. Preserve an exact-source archive so a retried Mac allocation does
+  # not make us compile the host again (no signing material is ever stored).
+  android-compile:
+    needs: [signing-preflight, ace-verification]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        id: native
         with:
-          go-version-file: tools/fwprep/go.mod
-          cache-dependency-path: tools/fwprep/go.sum
+          path: build/ace-native
+          key: ace-native-v1-${{ env.NDK_VERSION }}-${{ github.sha }}
+
+      - name: Android toolchains
+        if: steps.native.outputs.cache-hit != 'true'
+        run: bash scripts/setup-ace-android-ci.sh
 
       # The built GPU library, compile helper and headers (build/gpu/dist, ~10 MB with DWARF
       # stripped): kept per pinned sources, patches and build script. Where it hits (most runs),
@@ -199,6 +196,7 @@ jobs:
       # skipped, and only gpu-host.cpp is compiled against the kept library and headers.
       - uses: actions/cache/restore@v6
         id: gpu-dist
+        if: steps.native.outputs.cache-hit != 'true'
         with:
           path: build/gpu/dist
           key: gpu-dist-${{ env.NDK_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/patches/metal2vulkan/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
@@ -214,7 +212,7 @@ jobs:
       # main's out of the repository's 10 GB of caches.
       - uses: actions/cache/restore@v6
         id: gpu
-        if: steps.gpu-dist.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && steps.gpu-dist.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -229,12 +227,13 @@ jobs:
       # shim nor what writes their notices changed. Only non-PR runs save it (below).
       - uses: actions/cache/restore@v6
         id: driver
+        if: steps.native.outputs.cache-hit != 'true'
         with:
           path: build/gpu/driver
           key: driver-${{ env.NDK_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/mesa/**', 'gpu/patches/panvk/**', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/host/vulkan_adapt*', 'gpu/env.sh') }}
 
       - name: GPU sources
-        if: steps.gpu-dist.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && steps.gpu-dist.outputs.cache-hit != 'true'
         run: |
           # Working copies kept from another pin or other patches (restore-keys) get the patches
           # applied anew in place, which leaves the files no patch changed their times. One that
@@ -264,15 +263,11 @@ jobs:
           rustup target add aarch64-linux-android
 
       - name: ikernel
+        if: steps.native.outputs.cache-hit != 'true'
         run: scripts/build.sh
 
-      - name: Camera provider, mirroring encoder, speaker driver, IPA installer, DNS bridge and Metal bundles (from ios)
-        run: |
-          tar -xf build/ios/ios.tar -C build
-          tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
-
       - name: GPU library
-        if: steps.gpu-dist.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && steps.gpu-dist.outputs.cache-hit != 'true'
         run: |
           scripts/build-gpu.sh lib
           # Strip DWARF before caching build/gpu/dist: build-apk.sh strips these anyway, and
@@ -280,12 +275,12 @@ jobs:
           STRIP=$(echo "$ANDROID_NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
           "$STRIP" --strip-debug build/gpu/dist/lib/libreims_vgpu.so build/gpu/dist/bin/reims-vgpu-compile
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request' && steps.gpu-dist.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && steps.gpu-dist.outputs.cache-hit != 'true'
         with:
           path: build/gpu/dist
           key: ${{ steps.gpu-dist.outputs.cache-primary-key }}
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request' && steps.gpu-dist.outputs.cache-hit != 'true' && steps.gpu.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && steps.gpu-dist.outputs.cache-hit != 'true' && steps.gpu.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cargo/registry
@@ -294,10 +289,11 @@ jobs:
             work/src/metal2vulkan
           key: ${{ steps.gpu.outputs.cache-primary-key }}
       - name: GPU host
+        if: steps.native.outputs.cache-hit != 'true'
         run: scripts/build-gpu.sh host
 
       - name: Turnip, PanVK and libadrenotools (gpu-host --driver)
-        if: steps.driver.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && steps.driver.outputs.cache-hit != 'true'
         run: |
           scripts/gpu-sources.sh libadrenotools mesa panvk
           sudo apt-get update -q
@@ -312,10 +308,98 @@ jobs:
           python3 -m pip install --user --break-system-packages meson mako packaging pyyaml
           PATH="$HOME/.local/bin:$PATH" scripts/build-gpu.sh driver
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request' && steps.driver.outputs.cache-hit != 'true'
+        if: steps.native.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && steps.driver.outputs.cache-hit != 'true'
         with:
           path: build/gpu/driver
           key: ${{ steps.driver.outputs.cache-primary-key }}
+
+      - name: Pack native components
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p build/ace-native
+          tar -cf build/ace-native/android.tar -C build \
+            android/ikernel gpu/host/bin/gpu-host gpu/host/bin/reims-vgpu-compile \
+            gpu/host/lib/libreims_vgpu.so gpu/host/LICENSES.txt gpu/driver
+          (cd build/ace-native && sha256sum android.tar > android.tar.sha256)
+      - name: Verify native archive
+        run: (cd build/ace-native && sha256sum -c android.tar.sha256)
+      - uses: actions/cache/save@v6
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          path: build/ace-native
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ace-native
+          path: build/ace-native/
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  build:
+    needs: [ios-kept, ios, ios-persist, android-compile]
+    # ios skipped is the kept parts found; without this a skipped need skips this.
+    if: >-
+      !cancelled() && needs.ios-kept.result == 'success'
+      && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
+      && (needs.ios-persist.result == 'success' || needs.ios-persist.result == 'skipped')
+      && needs.android-compile.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.key.outputs.signed }}
+      version: ${{ steps.apk.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
+
+      # What `ios` has just made, or the kept one, which is kept here: saved and read on Linux
+      # alike, and only after `ios` passed. Before all that builds, so that a step that fails
+      # below does not lose them: on main, every pull request would then wait for a Mac to make
+      # them again. Kept parts that went between ios-kept's look and this (GitHub drops old
+      # caches) leave no artifact to take either, and the download fails: run it again.
+      - uses: actions/cache/restore@v6
+        id: kept
+        with:
+          path: build/ios
+          key: ${{ needs.ios-kept.outputs.key }}
+      - uses: actions/download-artifact@v8
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          name: ios
+          path: build/ios
+      - uses: actions/cache/save@v6
+        if: steps.kept.outputs.cache-hit != 'true'
+        with:
+          path: build/ios
+          key: ${{ needs.ios-kept.outputs.key }}
+
+      - uses: actions/cache/restore@v6
+        id: native
+        with:
+          path: build/ace-native
+          key: ace-native-v1-${{ env.NDK_VERSION }}-${{ github.sha }}
+      - uses: actions/download-artifact@v8
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          name: ace-native
+          path: build/ace-native
+      - name: Restore Android and guest components
+        run: |
+          set -euo pipefail
+          (cd build/ace-native && sha256sum -c android.tar.sha256)
+          tar -xf build/ace-native/android.tar -C build
+          tar -xf build/ios/ios.tar -C build
+          tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
+
+      - name: Android toolchains
+        run: bash scripts/setup-ace-android-ci.sh
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
 
       - name: Signing key
         id: key
